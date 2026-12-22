@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#091728" />
+  <title>Traverse Pro — Leica GSI &amp; Bowditch 导线平差工具箱</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <img src="./icons/icon.svg" alt="Traverse Pro" />
+      <div>
+        <div class="brand-title">
+          <span>Traverse Pro 导线平差</span>
+          <span class="brand-ver">v1.0</span>
+        </div>
+        <div class="brand-sub">Leica GSI-8/16 多测回归算 · Bowditch (Compass Rule) 平面平差</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span class="pill-status" id="pwaStatus">LOCAL</span>
+      <button class="icon-btn" id="themeToggleBtn" title="切换深色/浅色主题" aria-label="切换主题">☀</button>
+    </div>
+  </header>
+
+  <div class="update-banner hidden" id="swUpdateBanner" role="status">
+    <span>发现 Traverse Pro 新版本，刷新即可启用</span>
+    <button class="btn btn-primary btn-sm" id="swApplyUpdateBtn">立即更新</button>
+  </div>
+
+  <main class="container">
+    <!-- STEP 1: Import Leica GSI -->
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title">
+          <span class="step-badge">STEP 1</span>
+          <span>导入 Leica 全站仪 GSI 观测数据（自动识别单盘 / 单测回 / 多测回）</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-sm" id="sampleLink2Btn">示范：附合导线 (2测回 GSI-16)</button>
+          <button class="btn btn-sm" id="sampleLoop1Btn">示范：闭合导线 (1测回 GSI-8)</button>
+          <button class="btn btn-sm" id="sampleSingleFlBtn">示范：快速导线 (单盘FL)</button>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <label class="btn btn-primary" style="cursor:pointer;">
+          📂 导入 Leica .GSI / .TXT
+          <input type="file" id="gsiFileInput" accept=".gsi,.txt,.raw,text/plain" class="hidden" />
+        </label>
+        <button class="btn btn-amber" id="toggleGsiPasteBtn">📋 粘贴 GSI 原始文本</button>
+        <button class="btn" id="addManualRowBtn">＋ 手动加站</button>
+        <button class="btn btn-danger btn-sm" id="clearAllBtn">清空</button>
+      </div>
+
+      <div id="gsiPastePanel" class="hidden" style="margin-top:10px;">
+        <div class="field">
+          <label>粘贴 Leica GSI-8 或 GSI-16 文本内容（支持 WI 11/21/22/31/32/41/81-88）</label>
+          <textarea class="textarea mono" id="gsiPasteArea" placeholder="*110001+0000000000000ST1 84..10+0000000843000000 85..10+0000000832000000 ..."></textarea>
+        </div>
+        <div class="btn-row" style="margin-top:7px;">
+          <button class="btn btn-primary btn-sm" id="parseGsiPasteBtn">解析 GSI 并归算测站</button>
+          <button class="btn btn-sm" id="cancelGsiPasteBtn">收起</button>
+        </div>
+      </div>
+
+      <div id="gsiSummaryBox"></div>
+    </section>
+
+    <!-- STEP 2: Station & Multi-Set Reduction Table -->
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title">
+          <span class="step-badge">STEP 2</span>
+          <span>测站归算与测回检核表（盘左/盘右 · 2C · 测回较差 · 往返边长）</span>
+        </div>
+        <span style="font-size:11.5px; color:var(--text-muted);" id="stationCountHint">尚未导入测站</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>测站</th>
+              <th>观测方法</th>
+              <th>后视 BS</th>
+              <th>前视 FS</th>
+              <th>右角 (DD.MMSS / DMS)</th>
+              <th>2C / 测回差</th>
+              <th>平距 (m)</th>
+              <th>往返差</th>
+              <th>仅定向</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="stationTableBody">
+            <tr><td colspan="11" style="text-align:center; color:var(--text-muted); padding:14px;">请点击上方导入 .GSI 文件或加载内置示范样例</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- STEP 3: Traverse Type & Known Control Points -->
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title">
+          <span class="step-badge">STEP 3</span>
+          <span>导线类型与已知控制点（Bowditch 平差参数）</span>
+        </div>
+        <div class="seg-group" id="traverseModeGroup">
+          <button type="button" class="seg-btn active" data-mode="link">附合导线 (Closed Link)</button>
+          <button type="button" class="seg-btn" data-mode="loop">闭合导线 (Closed Loop)</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Start Control -->
+        <div class="card" style="background:var(--surface-alt); padding:10px;">
+          <div style="font-weight:800; font-size:12.5px; color:var(--amber); margin-bottom:8px;">起算控制（Start Known Station &amp; BS RO）</div>
+          <div class="grid-3">
+            <div class="field">
+              <label>起算站 E (Easting)</label>
+              <input class="input mono" id="ctrl-start-e" inputmode="decimal" placeholder="例如 843000.000" />
+            </div>
+            <div class="field">
+              <label>起算站 N (Northing)</label>
+              <input class="input mono" id="ctrl-start-n" inputmode="decimal" placeholder="例如 832000.000" />
+            </div>
+            <div class="field">
+              <label>起始后视方位角 (DD.MMSS)</label>
+              <input class="input mono" id="ctrl-start-brg" placeholder="自动由RO算或手输" />
+            </div>
+          </div>
+          <div class="grid-2" style="margin-top:8px;">
+            <div class="field">
+              <label>起始后视点 RO_Start E（可选，自动算起始角）</label>
+              <input class="input mono" id="ctrl-ro-start-e" inputmode="decimal" placeholder="可选" />
+            </div>
+            <div class="field">
+              <label>起始后视点 RO_Start N（可选）</label>
+              <input class="input mono" id="ctrl-ro-start-n" inputmode="decimal" placeholder="可选" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Closing Control -->
+        <div class="card" style="background:var(--surface-alt); padding:10px;" id="closingControlBox">
+          <div style="font-weight:800; font-size:12.5px; color:var(--amber); margin-bottom:8px;" id="closingControlTitle">闭合控制（End Known Station &amp; Closing RO）</div>
+          <div class="grid-3" id="closingEndCoordRow">
+            <div class="field">
+              <label>终点站 E (Easting)</label>
+              <input class="input mono" id="ctrl-end-e" inputmode="decimal" placeholder="附合终点 E" />
+            </div>
+            <div class="field">
+              <label>终点站 N (Northing)</label>
+              <input class="input mono" id="ctrl-end-n" inputmode="decimal" placeholder="附合终点 N" />
+            </div>
+            <div class="field">
+              <label>闭合已知方位角 (可选)</label>
+              <input class="input mono" id="ctrl-end-brg" placeholder="自动由RO算或手输" />
+            </div>
+          </div>
+          <div class="grid-2" style="margin-top:8px;" id="closingRoCoordRow">
+            <div class="field">
+              <label>闭合定向点 RO_End E（可选，自动算闭合角）</label>
+              <input class="input mono" id="ctrl-ro-end-e" inputmode="decimal" placeholder="可选" />
+            </div>
+            <div class="field">
+              <label>闭合定向点 RO_End N（可选）</label>
+              <input class="input mono" id="ctrl-ro-end-n" inputmode="decimal" placeholder="可选" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-4" style="margin-top:10px; align-items:end;">
+        <div class="field">
+          <label>角度闭合限差系数 c（±c″√n）</label>
+          <input class="input mono" id="tol-angle-c" inputmode="decimal" value="20" />
+        </div>
+        <div class="field">
+          <label>相对闭合差最低精度（1 : N）</label>
+          <input class="input mono" id="tol-ratio-n" inputmode="decimal" value="10000" />
+        </div>
+        <div class="field">
+          <label>坐标小数位</label>
+          <select class="select mono" id="coord-decimals">
+            <option value="3" selected>3 位 (mm)</option>
+            <option value="4">4 位 (0.1mm)</option>
+          </select>
+        </div>
+        <button class="btn btn-primary" id="runBowditchBtn" style="height:35px;">▶ 执行 Bowditch 平差</button>
+      </div>
+      <div id="solveMsgBox"></div>
+    </section>
+
+    <!-- STEP 4: Bowditch Results & CAD Diagram -->
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title">
+          <span class="step-badge">STEP 4</span>
+          <span>Bowditch 导线平差成果与 CAD 示意图</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-sm" id="exportReportCsvBtn">导出平差表 CSV</button>
+          <button class="btn btn-sm" id="exportKsheetCsvBtn">导出站库 CSV (Ksheet)</button>
+          <button class="btn btn-sm" id="exportKsheetTxtBtn">导出站库 TXT (Tab)</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid" id="kpiGrid">
+        <div class="kpi-card">
+          <div class="kpi-k">角度闭合差 fβ</div>
+          <div class="kpi-v" id="kpi-ang">—</div>
+          <div class="kpi-sub" id="kpi-ang-sub">等待计算</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-k">坐标闭合差 fE / fN</div>
+          <div class="kpi-v" id="kpi-en">—</div>
+          <div class="kpi-sub" id="kpi-en-sub">—</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-k">全长闭合差 fs</div>
+          <div class="kpi-v" id="kpi-fs">—</div>
+          <div class="kpi-sub" id="kpi-fs-sub">—</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-k">相对闭合精度</div>
+          <div class="kpi-v" id="kpi-ratio">—</div>
+          <div class="kpi-sub" id="kpi-ratio-sub">—</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-k">导线总长 / 结论</div>
+          <div class="kpi-v" id="kpi-len">—</div>
+          <div class="kpi-sub" id="kpi-status-sub">—</div>
+        </div>
+      </div>
+
+      <div class="split-results">
+        <div>
+          <div style="font-size:12.5px; font-weight:800; margin-bottom:4px;">Bowditch 平差计算成果表</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>导线边</th>
+                  <th>改正方位角</th>
+                  <th>平距 (m)</th>
+                  <th>ΔE (m)</th>
+                  <th>ΔN (m)</th>
+                  <th>vE (mm)</th>
+                  <th>vN (mm)</th>
+                  <th>平差后 E</th>
+                  <th>平差后 N</th>
+                </tr>
+              </thead>
+              <tbody id="resultTableBody">
+                <tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:14px;">点击「执行 Bowditch 平差」查看计算成果</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <div class="card-head" style="margin-bottom:6px;">
+            <span style="font-size:12.5px; font-weight:800;">导线网示意图（△已知点 · ●导线点 · 虚线放大闭合差）</span>
+            <div class="btn-row">
+              <button class="btn btn-sm" id="diagZoomInBtn">＋</button>
+              <button class="btn btn-sm" id="diagZoomOutBtn">－</button>
+              <button class="btn btn-sm" id="diagResetBtn">Fit</button>
+            </div>
+          </div>
+          <canvas class="diagram-canvas" id="traverseCanvas"></canvas>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="./js/bowditch.js"></script>
+  <script src="./js/gsi.js"></script>
+  <script src="./js/diagram.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

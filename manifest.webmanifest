@@ -1,0 +1,19 @@
+{
+  "name": "Traverse Pro 导线平差工具箱",
+  "short_name": "Traverse Pro",
+  "description": "零依赖离线工程测量导线平差 PWA：支持 Leica GSI-8/16 导入、单盘/单测回/多测回归算、闭合与附合导线 Bowditch 平差",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#071220",
+  "theme_color": "#0b1c33",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
