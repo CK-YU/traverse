@@ -144,3 +144,70 @@ test('Parses real Leica TS10 GSI-8 format (job header, WI 71 names, signless WI 
   assert.equal(built.stations[0].distSource, '往返平均');
   assert.ok(Math.abs(built.stations[0].recipDiffMm) < 1.5);
 });
+
+test('Smart orientation-check filter handles full/short alias (C7N35/N35, C7N19/N19), preserves direct 2FL+2FR, and averages strictly paired FL+FR', () => {
+  // Case 1: True-Bearing workflow with 1 setup orientation check + 2FL+2FR (full name in WI 45, short alias in WI 11/71)
+  const withCheckGsi = [
+    '410001+00000030 42....+20261208 43....+00000000 44....+08122026 45....+00001511 46....+00000000 47....+TS10 I 1 ',
+    '410002+00000001 42....+000C7N19 43....+00001553 44....+00001667 45....+000C7N35 84..00+843713703 85..00+832209124 86..00+00019564 88..00000001553 ',
+    '110003+00000N35 21.104+06655370 22.104+09035340 31..00+00086313 51....+0014+000 87...0+00001667 71....+00000000 ',
+    '110004+00000001 21.104+06655350 22.104+09035340 31..00+00086313 51....+0014+000 87...0+00001667 71....+00000N35 ',
+    '110005+00000002 21.104+06655370 22.104+09035340 31..00+00086313 51....+0014+000 87...0+00001667 71....+00000N35 ',
+    '110006+00000003 21.104+24655440 22.104+26924300 31..00+00086313 51....+0014+000 87...0+00001667 71....+00000N35 ',
+    '110007+00000004 21.104+24655500 22.104+26924300 31..00+00086313 51....+0014+000 87...0+00001667 71....+00000N35 ',
+    '110012+00000009 21.104+24911220 22.104+08920540 31..00+00054900 51....+0014+000 87...0+00001646 71....+000WF193 ',
+    '110013+00000010 21.104+24911210 22.104+08920550 31..00+00054901 51....+0014+000 87...0+00001646 71....+000WF193 ',
+    '110014+00000011 21.104+06911080 22.104+27039050 31..00+00054901 51....+0014+000 87...0+00001646 71....+000WF193 ',
+    '110015+00000012 21.104+06911070 22.104+27039050 31..00+00054901 51....+0014+000 87...0+00001646 71....+000WF193 ',
+    '410016+00000001 42....+00000009 43....+00001649 44....+00001554 45....+000C7N19 84..00+843634303 85..00+832175301 86..00+00020568 88..00000001649 ',
+    '110017+00000N19 21.104+06911220 22.104+09039030 31..00+00054897 51....+0014+000 87...0+00001554 71....+00000000 ',
+    '110018+00000013 21.104+06911230 22.104+09039070 31..00+00054897 51....+0014+000 87...0+00001554 71....+00000N19 ',
+    '110019+00000014 21.104+06911270 22.104+09039070 31..00+00054897 51....+0014+000 87...0+00001554 71....+00000N19 ',
+    '110020+00000015 21.104+24911250 22.104+26920480 31..00+00054897 51....+0014+000 87...0+00001554 71....+00000N19 ',
+    '110021+00000016 21.104+24911260 22.104+26920470 31..00+00054897 51....+0014+000 87...0+00001554 71....+00000N19 '
+  ].join('\n');
+
+  const pWith = G.parseGsiText(withCheckGsi);
+  assert.equal(pWith.valid, true);
+  assert.equal(pWith.orientationCheckCount, 2);
+  const redN35 = G.reduceTargetInBlock(pWith.stationBlocks[0], 'N35');
+  assert.equal(redN35.flCount, 2);
+  assert.equal(redN35.frCount, 2);
+  assert.equal(redN35.skippedCheckCount, 1);
+  // Pure 2FL+2FR mean: (35 + 37 + 44 + 50) / 4 = 41.5" -> 66°55'41.5"
+  const expectedHz = 66 + 55 / 60 + 41.5 / 3600;
+  assert.ok(Math.abs(redN35.meanHzDeg - expectedHz) < 1e-7);
+
+  // Full/short alias reciprocal pairing: C7N19 -> WF193 vs WF193 -> N19
+  const builtWith = G.buildTraverseFromGsi(pWith);
+  assert.equal(builtWith.stations[0].distSource, '往返平均');
+  assert.ok(Math.abs(builtWith.stations[0].recipDiffMm - 3.7) < 0.5);
+
+  // Case 2: Direct observation workflow WITHOUT setup orientation check (pure 2FL+2FR) -> must NOT drop first shot
+  const directGsi = [
+    '410002+00000001 42....+000C7N19 43....+00001553 44....+00001667 45....+000C7N35 ',
+    '110004+00000001 21.104+06655350 22.104+09035340 31..00+00086313 87...0+00001667 71....+00000N35 ',
+    '110005+00000002 21.104+06655370 22.104+09035340 31..00+00086313 87...0+00001667 71....+00000N35 ',
+    '110006+00000003 21.104+24655440 22.104+26924300 31..00+00086313 87...0+00001667 71....+00000N35 ',
+    '110007+00000004 21.104+24655500 22.104+26924300 31..00+00086313 87...0+00001667 71....+00000N35 '
+  ].join('\n');
+
+  const pDirect = G.parseGsiText(directGsi);
+  assert.equal(pDirect.orientationCheckCount, 0);
+  const redDirect = G.reduceTargetInBlock(pDirect.stationBlocks[0], 'N35');
+  assert.equal(redDirect.flCount, 2);
+  assert.equal(redDirect.frCount, 2);
+  assert.equal(redDirect.skippedCheckCount, 0);
+  assert.ok(Math.abs(redDirect.meanHzDeg - expectedHz) < 1e-7);
+
+  // Case 3: Stray unpaired FL reading appended after 2FL+2FR -> strict FL+FR pairing ignores unpaired shot
+  const strayFlGsi = directGsi + '\n110008+00000005 21.104+06655100 22.104+09035340 31..00+00086313 87...0+00001667 71....+00000N35 ';
+  const pStray = G.parseGsiText(strayFlGsi);
+  assert.equal(pStray.orientationCheckCount, 0);
+  const redStray = G.reduceTargetInBlock(pStray.stationBlocks[0], 'N35');
+  assert.equal(redStray.flCount, 2);
+  assert.equal(redStray.frCount, 2);
+  assert.equal(redStray.pairs.length, 2);
+  assert.ok(Math.abs(redStray.meanHzDeg - expectedHz) < 1e-7);
+});
+

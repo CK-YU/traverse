@@ -232,22 +232,27 @@
       };
     };
 
+    const aliasMatch = (a, b) =>
+      typeof G.samePointAlias === 'function'
+        ? G.samePointAlias(a, b)
+        : String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase();
+
     for (let i = 0; i < blocks.length; i++) {
       const blkA = blocks[i];
       for (let j = i + 1; j < blocks.length; j++) {
         const blkB = blocks[j];
-        if (blkA.station === blkB.station) continue;
+        if (aliasMatch(blkA.station, blkB.station)) continue;
 
-        const aSeesB = blkA.observations.some((o) => o.target === blkB.station);
-        const bSeesA = blkB.observations.some((o) => o.target === blkA.station);
-        if (!aSeesB || !bSeesA) continue;
+        const obsAtoB = blkA.observations.find((o) => !o.isOrientationCheck && aliasMatch(o.target, blkB.station));
+        const obsBtoA = blkB.observations.find((o) => !o.isOrientationCheck && aliasMatch(o.target, blkA.station));
+        if (!obsAtoB || !obsBtoA) continue;
 
         const pairKey = `${blkA.id}|${blkB.id}`;
         if (seenPairs.has(pairKey)) continue;
         seenPairs.add(pairKey);
 
-        const redFwd = G.reduceTargetInBlock(blkA, blkB.station);
-        const redBwd = G.reduceTargetInBlock(blkB, blkA.station);
+        const redFwd = G.reduceTargetInBlock(blkA, obsAtoB.target);
+        const redBwd = G.reduceTargetInBlock(blkB, obsBtoA.target);
 
         const fwdHd = Number.isFinite(redFwd.meanHd) ? redFwd.meanHd * scaleFactor : null;
         const bwdHd = Number.isFinite(redBwd.meanHd) ? redBwd.meanHd * scaleFactor : null;
@@ -629,13 +634,16 @@
     const recipLegs = (reciprocalRes && reciprocalRes.legs) || [];
     const blocks = gsiParsed && gsiParsed.valid && Array.isArray(gsiParsed.stationBlocks) ? gsiParsed.stationBlocks : [];
 
+    const aliasMatch = (a, b) =>
+      G && typeof G.samePointAlias === 'function'
+        ? G.samePointAlias(a, b)
+        : String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase();
+
     const lookupOneWayDh = (fromName, toName) => {
       if (!G || typeof G.reduceTargetInBlock !== 'function' || !blocks.length) return null;
-      const fromUpper = String(fromName || '').toUpperCase();
-      const toUpper = String(toName || '').toUpperCase();
       for (const blk of blocks) {
-        if (String(blk.station || '').toUpperCase() === fromUpper) {
-          const hit = blk.observations.find((o) => String(o.target || '').toUpperCase() === toUpper);
+        if (aliasMatch(blk.station, fromName)) {
+          const hit = blk.observations.find((o) => !o.isOrientationCheck && aliasMatch(o.target, toName));
           if (hit) {
             const red = G.reduceTargetInBlock(blk, hit.target);
             if (Number.isFinite(red.meanDh)) return red.meanDh;
@@ -643,8 +651,8 @@
         }
       }
       for (const blk of blocks) {
-        if (String(blk.station || '').toUpperCase() === toUpper) {
-          const hit = blk.observations.find((o) => String(o.target || '').toUpperCase() === fromUpper);
+        if (aliasMatch(blk.station, toName)) {
+          const hit = blk.observations.find((o) => !o.isOrientationCheck && aliasMatch(o.target, fromName));
           if (hit) {
             const red = G.reduceTargetInBlock(blk, hit.target);
             if (Number.isFinite(red.meanDh)) return -red.meanDh;
@@ -661,11 +669,11 @@
       let dh = null;
       const match = recipLegs.find(
         (r) =>
-          (r.fromGsi === leg.from && r.toGsi === leg.to) ||
-          (r.fromGsi === leg.to && r.toGsi === leg.from)
+          (aliasMatch(r.fromGsi, leg.from) && aliasMatch(r.toGsi, leg.to)) ||
+          (aliasMatch(r.fromGsi, leg.to) && aliasMatch(r.toGsi, leg.from))
       );
       if (match && Number.isFinite(match.meanDh)) {
-        dh = match.fromGsi === leg.from ? match.meanDh : -match.meanDh;
+        dh = aliasMatch(match.fromGsi, leg.from) ? match.meanDh : -match.meanDh;
       } else {
         dh = lookupOneWayDh(leg.from, leg.to);
       }

@@ -492,7 +492,7 @@
 
     // Post-process each block:
     // 1. Infer missing faces from ~180° Hz jump
-    // 2. Detect & mark initial setup backsight orientation-check shot
+    // 2. Smart orientation-check detection (handles both True-Bearing setup check & direct observation habits)
     // 3. Determine whether header WI 84/85/86 belongs to BS (TS10 template) or occupied station
     let orientationCheckCount = 0;
 
@@ -513,15 +513,25 @@
         }
       }
 
-      // Detect TS10 setup orientation-check shot:
-      // First observation of the station block has rawPointId === rawBs (from WI 45),
-      // and the same resolved target has paired FL+FR observations afterwards so including it would leave an unpaired extra shot.
+      // Smart TS10 True-Bearing orientation-check detection:
+      // Handles both:
+      //   - Surveyors who shoot an initial backsight orientation check (e.g. 1 check FL + 2FL + 2FR -> auto-filter check shot, keeping exact 2FL+2FR)
+      //   - Surveyors who observe directly without orientation check (e.g. 2FL + 2FR -> restFl !== restFr -> keep all shots untouched)
+      // Also supports full vs abbreviated point names (e.g. WI 45="C7N35" vs WI 11="N35" with WI 71=0).
       const firstObs = blk.observations[0];
-      if (firstObs && blk.rawBs && firstObs.rawPointId === blk.rawBs) {
-        const sameTarget = blk.observations.filter((o) => o.target === firstObs.target);
+      if (firstObs && firstObs.face !== 'FR') {
+        const sameTarget = blk.observations.filter((o) => samePointAlias(o.target, firstObs.target));
         const restFl = sameTarget.slice(1).filter((o) => o.face !== 'FR').length;
         const restFr = sameTarget.slice(1).filter((o) => o.face === 'FR').length;
-        if (restFl > 0 && restFr > 0 && restFl === restFr) {
+        const rawIdMatchesBs = Boolean(
+          blk.rawBs &&
+            firstObs.rawPointId &&
+            (firstObs.rawPointId === blk.rawBs || samePointAlias(firstObs.rawPointId, blk.rawBs))
+        );
+        const isZeroCodeCheck = !firstObs.code71 && sameTarget.slice(1).some((o) => Boolean(o.code71));
+        const hasFollowingFl = sameTarget.length >= 3 && sameTarget[1].face !== 'FR';
+
+        if ((rawIdMatchesBs || isZeroCodeCheck) && hasFollowingFl && restFl > 0 && restFr > 0 && restFl === restFr) {
           firstObs.isOrientationCheck = true;
           orientationCheckCount++;
         }
@@ -532,7 +542,10 @@
         let isBsCoord = false;
         if (blk.headerBs) {
           const bsObsWithCoord = blk.observations.find(
-            (o) => o.target === blk.headerBs && Number.isFinite(o.targetE) && Number.isFinite(o.targetN)
+            (o) =>
+              samePointAlias(o.target, blk.headerBs) &&
+              Number.isFinite(o.targetE) &&
+              Number.isFinite(o.targetN)
           );
           if (
             bsObsWithCoord &&
@@ -572,7 +585,6 @@
       for (const obs of blk.observations) {
         if (!Number.isFinite(obs.targetE) || !Number.isFinite(obs.targetN)) continue;
         if (knownCoordsMap.has(obs.target)) continue;
-        // Skip GSI-8 8-digit truncated coordinates (e.g. 43230.475 when real HK1980 is 843230.475)
         if (hasLargeFullCoord && obs.targetE < 100000 && obs.targetN < 100000) continue;
         knownCoordsMap.set(obs.target, {
           name: obs.target,
@@ -584,11 +596,13 @@
       }
     }
 
-    // Backfill blk.stnCoord from knownCoordsMap (e.g. station WF72's full coordinate appears as BS on station 2!)
+    // Backfill blk.stnCoord from knownCoordsMap (including suffix alias match)
     for (const blk of nonEmptyBlocks) {
-      if (!blk.stnCoord && knownCoordsMap.has(blk.station)) {
-        const c = knownCoordsMap.get(blk.station);
-        blk.stnCoord = { e: c.e, n: c.n, z: c.z };
+      if (!blk.stnCoord) {
+        const c =
+          knownCoordsMap.get(blk.station) ||
+          Array.from(knownCoordsMap.values()).find((x) => samePointAlias(x.name, blk.station));
+        if (c) blk.stnCoord = { e: c.e, n: c.n, z: c.z };
       }
     }
 
@@ -604,15 +618,33 @@
   }
 
   /**
+   * Check whether two point IDs refer to the same physical station (exact or abbreviated suffix, e.g. "C7N35" <-> "N35").
+   */
+  function samePointAlias(a, b) {
+    const sa = String(a || '').trim().toUpperCase();
+    const sb = String(b || '').trim().toUpperCase();
+    if (!sa || !sb) return false;
+    if (sa === sb) return true;
+    const [shorter, longer] = sa.length <= sb.length ? [sa, sb] : [sb, sa];
+    return shorter.length >= 3 && /[A-Z]/.test(shorter) && longer.endsWith(shorter);
+  }
+
+  /**
    * Pair FL and FR readings for a single target at a station into ordered rounds/sets.
-   * Works cleanly regardless of observation order (BS->FS->FS->BS, FL->FL->FR->FR, or FR->FR->FL->FL).
+   * When complete FL+FR pairs exist (e.g. 2FL+2FR), prefers complete FL+FR sets so any stray single-face
+   * shot never skews the mean angle; falls back to single-face (FL-only) when no FR readings exist.
    */
   function pairTargetRounds(obsList, options = {}) {
     const excludeCheck = options.excludeOrientationCheck !== false;
     const active = excludeCheck ? obsList.filter((o) => !o.isOrientationCheck) : obsList;
     const flList = active.filter((o) => o.face !== 'FR');
     const frList = active.filter((o) => o.face === 'FR');
-    const count = Math.max(flList.length, frList.length);
+
+    const hasBothFaces = flList.length > 0 && frList.length > 0;
+    const preferPaired = options.strictPairedWhenAvailable !== false;
+    const count = hasBothFaces && preferPaired
+      ? Math.min(flList.length, frList.length)
+      : Math.max(flList.length, frList.length);
     const pairs = [];
 
     for (let i = 0; i < count; i++) {
@@ -677,11 +709,15 @@
     const hzVals = pairs.map((p) => p.meanHz).filter((v) => Number.isFinite(v));
     const meanHzDeg = meanAnglesDeg(hzVals);
 
-    const hds = activeObs.map((o) => o.hd).filter((v) => Number.isFinite(v) && v > 0);
+    // Use observations belonging to the active paired sets when FL+FR pairs exist
+    const usedObs = pairs.length
+      ? pairs.flatMap((p) => [p.fl, p.fr].filter(Boolean))
+      : activeObs;
+    const hds = usedObs.map((o) => o.hd).filter((v) => Number.isFinite(v) && v > 0);
     const meanHd = hds.length ? hds.reduce((a, b) => a + b, 0) / hds.length : null;
     const hdSpreadMm = hds.length >= 2 ? (Math.max(...hds) - Math.min(...hds)) * 1000 : 0;
 
-    // Trig elevation difference ΔH = meanDv + HI - HR (prefer paired FL+FR to cancel vertical index error 2i)
+    // Trig elevation difference ΔH = meanDv + HI - HR (paired FL+FR cancels vertical index error 2i)
     let meanDh = null;
     if (Number.isFinite(block.hi)) {
       const pairDhs = pairs
@@ -697,9 +733,9 @@
 
     return {
       target: targetName,
-      obsCount: activeObs.length,
-      flCount: activeObs.filter((o) => o.face !== 'FR').length,
-      frCount: activeObs.filter((o) => o.face === 'FR').length,
+      obsCount: usedObs.length,
+      flCount: usedObs.filter((o) => o.face !== 'FR').length,
+      frCount: usedObs.filter((o) => o.face === 'FR').length,
       skippedCheckCount,
       pairs,
       meanHzDeg,
@@ -837,6 +873,12 @@
     }
 
     const blocks = gsiResult.stationBlocks;
+    const findTargetMatch = (targets, candidate) => {
+      if (!candidate) return '';
+      if (targets.includes(candidate)) return candidate;
+      return targets.find((t) => samePointAlias(t, candidate)) || '';
+    };
+
     const reduced = blocks.map((blk, i) => {
       const ov = overrides[blk.id] || {};
       const prevStn = i > 0 ? blocks[i - 1].station : null;
@@ -850,12 +892,15 @@
       let autoBs = ov.bs;
       let autoFs = ov.fs;
       if (!autoBs) {
-        if (prevStn && targets.includes(prevStn)) autoBs = prevStn;
-        else if (blk.headerBs && targets.includes(blk.headerBs)) autoBs = blk.headerBs;
-        else autoBs = targets[0] || '';
+        autoBs =
+          findTargetMatch(targets, prevStn) ||
+          findTargetMatch(targets, blk.headerBs) ||
+          targets[0] ||
+          '';
       }
       if (!autoFs) {
-        if (nextStn && targets.includes(nextStn) && nextStn !== autoBs) autoFs = nextStn;
+        const nextHit = findTargetMatch(targets, nextStn);
+        if (nextHit && nextHit !== autoBs) autoFs = nextHit;
         else autoFs = targets.find((t) => t !== autoBs) || '';
       }
 
@@ -869,13 +914,18 @@
       let forwardHd = cur.meanDistFS;
       let backwardHd = null;
 
-      if (next && next.station === cur.fs && next.bs === cur.station && Number.isFinite(next.meanDistBS)) {
+      if (
+        next &&
+        samePointAlias(next.station, cur.fs) &&
+        samePointAlias(next.bs, cur.station) &&
+        Number.isFinite(next.meanDistBS)
+      ) {
         backwardHd = next.meanDistBS;
       } else if (
         i === reduced.length - 1 &&
         reduced.length >= 2 &&
-        cur.fs === reduced[0].station &&
-        reduced[0].bs === cur.station &&
+        samePointAlias(cur.fs, reduced[0].station) &&
+        samePointAlias(reduced[0].bs, cur.station) &&
         Number.isFinite(reduced[0].meanDistBS)
       ) {
         backwardHd = reduced[0].meanDistBS;
@@ -913,6 +963,7 @@
   global.LeicaGsi = {
     parseGsiLine,
     parseGsiText,
+    samePointAlias,
     pairTargetRounds,
     reduceTargetInBlock,
     reduceStationBlock,
