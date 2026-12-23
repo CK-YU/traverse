@@ -1069,7 +1069,13 @@
     if (!res || !res.valid) return null;
     const useTrigRl = Boolean($('optTrigRlEstimate') && $('optTrigRlEstimate').checked);
     const estRlMap = useTrigRl
-      ? E.estimateOptionalTrigHeights(res, originCheckRes ? originCheckRes.reciprocal : null, fixedPoints, fpAliases)
+      ? E.estimateOptionalTrigHeights(
+          res,
+          originCheckRes ? originCheckRes.reciprocal : null,
+          fixedPoints,
+          fpAliases,
+          gsiParsed
+        )
       : new Map();
 
     const stations = res.adjustedStations.map((pt, idx) => {
@@ -1115,7 +1121,7 @@
     const ds = getFinalAdjustedDataset(res);
 
     if (!ds) {
-      headRow.innerHTML = '<th>Station</th><th>Bearing (DD.MMSS)</th><th>Distance (m)</th><th>adj. Northing</th><th>adj. Easting</th><th>Mark</th>';
+      headRow.innerHTML = '<th>Station</th><th>Bearing (DD.MMSS)</th><th>Distance (m)</th><th>adj. Easting</th><th>adj. Northing</th><th>Mark</th>';
       tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:14px;">点击「执行 Bowditch 平差」生成最终成果表</td></tr>';
       return;
     }
@@ -1125,8 +1131,8 @@
       <th>Station</th>
       <th>Bearing (DD.MMSS)</th>
       <th>Distance (m)</th>
-      <th>adj. Northing</th>
       <th>adj. Easting</th>
+      <th>adj. Northing</th>
       ${showRl ? '<th>adj. RL (参考)</th>' : ''}
       <th>Mark</th>
     `;
@@ -1147,8 +1153,8 @@
           <td class="mono">${esc(st.name)}</td>
           <td class="mono"></td>
           <td class="mono"></td>
-          <td class="mono">${st.n.toFixed(dec)}</td>
           <td class="mono">${st.e.toFixed(dec)}</td>
+          <td class="mono">${st.n.toFixed(dec)}</td>
           ${rlCell}
           <td class="mono">${markTag}</td>
         </tr>
@@ -1356,15 +1362,15 @@
     const ds = getFinalAdjustedDataset(lastResult);
     const showRl = ds.showRlCol;
     const header = showRl
-      ? ['Station', 'Bearing', 'Distance', 'adj.Northing', 'adj.Easting', 'adj.RL', 'Mark']
-      : ['Station', 'Bearing', 'Distance', 'adj.Northing', 'adj.Easting', 'Mark'];
+      ? ['Station', 'Bearing', 'Distance', 'adj.Easting', 'adj.Northing', 'adj.RL', 'Mark']
+      : ['Station', 'Bearing', 'Distance', 'adj.Easting', 'adj.Northing', 'Mark'];
     const lines = [header.join(',')];
 
     for (let i = 0; i < ds.stations.length; i++) {
       const st = ds.stations[i];
       const stRow = showRl
-        ? [st.name, '', '', st.n.toFixed(dec), st.e.toFixed(dec), Number.isFinite(st.rl) ? st.rl.toFixed(dec) : '', st.mark]
-        : [st.name, '', '', st.n.toFixed(dec), st.e.toFixed(dec), st.mark];
+        ? [st.name, '', '', st.e.toFixed(dec), st.n.toFixed(dec), Number.isFinite(st.rl) ? st.rl.toFixed(dec) : '', st.mark]
+        : [st.name, '', '', st.e.toFixed(dec), st.n.toFixed(dec), st.mark];
       lines.push(stRow.join(','));
 
       if (i < ds.legs.length) {
@@ -1494,6 +1500,24 @@
       document.documentElement.setAttribute('data-theme', next);
       $('themeToggleBtn').textContent = next === 'dark' ? '☀' : '◐';
       if (lastResult) D.drawTraverse($('traverseCanvas'), lastResult);
+    });
+
+    // Collapsible STEP cards & sidebar toggle
+    document.querySelectorAll('.collapsible-card').forEach((card) => {
+      const btn = card.querySelector('[data-collapse-toggle]');
+      const titleTrigger = card.querySelector('.collapsible-trigger');
+      const toggleCard = () => {
+        const collapsed = card.classList.toggle('is-collapsed');
+        if (btn) {
+          btn.setAttribute('aria-expanded', String(!collapsed));
+          btn.textContent = collapsed ? '▸ 展开' : '▾ 收起';
+        }
+        if (!collapsed && card.id === 'step5Card' && lastResult) {
+          D.drawTraverse($('traverseCanvas'), lastResult);
+        }
+      };
+      if (btn) btn.addEventListener('click', (e) => { e.stopPropagation(); toggleCard(); });
+      if (titleTrigger) titleTrigger.addEventListener('click', toggleCard);
     });
 
     // Mode toggle

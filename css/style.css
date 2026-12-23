@@ -793,4 +793,41 @@ tr:last-child td { border-bottom: none; }
   padding-bottom: 2px;
 }
 
+/* ==================== Collapsible Step Cards ==================== */
+.card-title.collapsible-trigger {
+  cursor: pointer;
+  user-select: none;
+}
+
+.collapse-btn {
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.collapse-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.card.is-collapsed .card-head,
+.card.is-collapsed .sidebar-head {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.card.is-collapsed .card-body {
+  display: none;
+}
+
 .hidden { display: none !important; }

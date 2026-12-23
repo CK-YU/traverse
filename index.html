@@ -16,7 +16,7 @@
       <div>
         <div class="brand-title">
           <span>Traverse Pro 导线平差</span>
-          <span class="brand-ver">v1.2</span>
+          <span class="brand-ver">v1.3</span>
         </div>
         <div class="brand-sub">Leica TS10 GSI-8/16 · 香港 ESPG 第3章双级检核 · 2+1 平面导线平差</div>
       </div>
@@ -33,29 +33,34 @@
   </div>
 
   <div class="app-shell">
-    <!-- LEFT SIDEBAR: Point Mapping Column (OTSM vs NTSM separated) -->
-    <aside class="mapping-sidebar card" id="mappingSidebar">
+    <!-- LEFT SIDEBAR: Point Mapping Column (OTSM vs NTSM separated, collapsible) -->
+    <aside class="mapping-sidebar card collapsible-card" id="mappingSidebar">
       <div class="sidebar-head">
-        <div class="card-title" style="font-size:13px;">
-          <span class="step-badge">映射</span>
-          <span>点名映射 (OTSM / NTSM)</span>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+          <div class="card-title collapsible-trigger" style="font-size:13px;">
+            <span class="step-badge">映射</span>
+            <span>点名映射 (OTSM / NTSM)</span>
+          </div>
+          <button type="button" class="collapse-btn" data-collapse-toggle aria-expanded="true" title="收起/展开">▾ 收起</button>
         </div>
         <div style="font-size:11px; color:var(--text-muted); margin-top:3px;">
           GSI 点名 → Fixed Point 绑定（更改下拉可即时切换 OTSM / NTSM）
         </div>
       </div>
 
-      <div id="fpMappingBox" class="mapping-groups">
-        <div class="notice info" style="margin-top:6px;">导入 GSI 与固定点后自动区分 OTSM（旧控制点）与 NTSM（新测站）。</div>
+      <div class="card-body">
+        <div id="fpMappingBox" class="mapping-groups">
+          <div class="notice info" style="margin-top:6px;">导入 GSI 与固定点后自动区分 OTSM（旧控制点）与 NTSM（新测站）。</div>
+        </div>
       </div>
     </aside>
 
     <!-- MAIN WORKFLOW COLUMN -->
     <main class="main-flow">
       <!-- STEP 1: Import Leica GSI -->
-      <section class="card">
+      <section class="card collapsible-card" id="step1Card">
         <div class="card-head">
-          <div class="card-title">
+          <div class="card-title collapsible-trigger">
             <span class="step-badge">STEP 1</span>
             <span>导入 Leica 全站仪 GSI 观测数据（TS10 GSI-8 / 标准 GSI-16）</span>
           </div>
@@ -64,37 +69,40 @@
             <button class="btn btn-sm" id="sampleLink2Btn">示范：附合导线 (2测回 GSI-16)</button>
             <button class="btn btn-sm" id="sampleLoop1Btn">示范：闭合导线 (1测回 GSI-8)</button>
             <button class="btn btn-sm" id="sampleSingleFlBtn">示范：快速导线 (单盘FL)</button>
+            <button type="button" class="collapse-btn" data-collapse-toggle aria-expanded="true" title="收起/展开 STEP 1">▾ 收起</button>
           </div>
         </div>
 
-        <div class="btn-row">
-          <label class="btn btn-primary" style="cursor:pointer;">
-            📂 导入 Leica .GSI / .TXT
-            <input type="file" id="gsiFileInput" accept=".gsi,.txt,.raw,text/plain" class="hidden" />
-          </label>
-          <button class="btn btn-amber" id="toggleGsiPasteBtn">📋 粘贴 GSI 原始文本</button>
-          <button class="btn" id="addManualRowBtn">＋ 手动加站</button>
-          <button class="btn btn-danger btn-sm" id="clearAllBtn">清空</button>
-        </div>
-
-        <div id="gsiPastePanel" class="hidden" style="margin-top:10px;">
-          <div class="field">
-            <label>粘贴 Leica GSI-8 或 GSI-16 文本内容（支持 TS10 WI 11/21/22/31/32/41-47/71/81-88）</label>
-            <textarea class="textarea mono" id="gsiPasteArea" placeholder="410001+00000030 42....+20261012 ... 47....+TS10 I 1"></textarea>
+        <div class="card-body">
+          <div class="btn-row">
+            <label class="btn btn-primary" style="cursor:pointer;">
+              📂 导入 Leica .GSI / .TXT
+              <input type="file" id="gsiFileInput" accept=".gsi,.txt,.raw,text/plain" class="hidden" />
+            </label>
+            <button class="btn btn-amber" id="toggleGsiPasteBtn">📋 粘贴 GSI 原始文本</button>
+            <button class="btn" id="addManualRowBtn">＋ 手动加站</button>
+            <button class="btn btn-danger btn-sm" id="clearAllBtn">清空</button>
           </div>
-          <div class="btn-row" style="margin-top:7px;">
-            <button class="btn btn-primary btn-sm" id="parseGsiPasteBtn">解析 GSI 并归算测站</button>
-            <button class="btn btn-sm" id="cancelGsiPasteBtn">收起</button>
-          </div>
-        </div>
 
-        <div id="gsiSummaryBox"></div>
+          <div id="gsiPastePanel" class="hidden" style="margin-top:10px;">
+            <div class="field">
+              <label>粘贴 Leica GSI-8 或 GSI-16 文本内容（支持 TS10 WI 11/21/22/31/32/41-47/71/81-88）</label>
+              <textarea class="textarea mono" id="gsiPasteArea" placeholder="410001+00000030 42....+20261012 ... 47....+TS10 I 1"></textarea>
+            </div>
+            <div class="btn-row" style="margin-top:7px;">
+              <button class="btn btn-primary btn-sm" id="parseGsiPasteBtn">解析 GSI 并归算测站</button>
+              <button class="btn btn-sm" id="cancelGsiPasteBtn">收起</button>
+            </div>
+          </div>
+
+          <div id="gsiSummaryBox"></div>
+        </div>
       </section>
 
       <!-- STEP 2: Fixed Point Origin Check & Reciprocal Leg Check (HK ESPG Chapter 3 §3.5) -->
-      <section class="card" id="originCheckSection">
+      <section class="card collapsible-card" id="originCheckSection">
         <div class="card-head">
-          <div class="card-title">
+          <div class="card-title collapsible-trigger">
             <span class="step-badge">STEP 2</span>
             <span>Fixed Point 起闭检核 &amp; 往返互差检核（香港 ESPG 第 3 章 §3.5）</span>
           </div>
@@ -104,170 +112,183 @@
               <input type="file" id="fpFileInput" accept=".csv,.txt,.tsv,text/plain" class="hidden" />
             </label>
             <button class="btn btn-sm" id="exportOriginCsvBtn">导出检核报告 CSV</button>
+            <button type="button" class="collapse-btn" data-collapse-toggle aria-expanded="true" title="收起/展开 STEP 2">▾ 收起</button>
           </div>
         </div>
 
-        <div class="fp-input-grid">
-          <div class="field">
-            <label>已知固定点列表（格式：<code>P  E  N  [RL]</code>，支持 Tab / 空格 / 逗号分隔；2+1 模式下 RL 可选）</label>
-            <textarea class="textarea mono" id="fixedPointsArea" style="min-height:94px;" placeholder="WF71&#9;843230.480&#9;832268.170&#9;12.251&#10;WF72&#9;843178.423&#9;832273.915&#9;9.722&#10;WF73&#9;843114.927&#9;832263.004&#9;9.036"></textarea>
-          </div>
-          <div class="fp-controls">
+        <div class="card-body">
+          <div class="fp-input-grid">
             <div class="field">
-              <label>网格比例因子 Scale Factor（默认 1.000000）</label>
-              <input class="input mono" id="originScaleFactor" inputmode="decimal" value="1.000000" />
+              <label>已知固定点列表（格式：<code>P  E  N  [RL]</code>，支持 Tab / 空格 / 逗号分隔；2+1 模式下 RL 可选）</label>
+              <textarea class="textarea mono" id="fixedPointsArea" style="min-height:94px;" placeholder="WF71&#9;843230.480&#9;832268.170&#9;12.251&#10;WF72&#9;843178.423&#9;832273.915&#9;9.722&#10;WF73&#9;843114.927&#9;832263.004&#9;9.036"></textarea>
             </div>
-            <label class="check-inline" style="margin-top:7px;" title="香港 2+1 测量模式默认仅检核 2D 平面；勾选后同步显示全站仪三角高差参考值">
-              <input type="checkbox" id="optShowHeightCheck" />
-              <span>2+1 可选：显示全站仪三角高差参考 (ΔH)</span>
-            </label>
-            <div class="btn-row" style="margin-top:7px;">
-              <button class="btn btn-primary" id="runOriginCheckBtn" style="flex:1;">🔍 执行固定点与往返检核</button>
-            </div>
-            <div class="btn-row" style="margin-top:6px;">
-              <button class="btn btn-amber btn-sm" id="applyRecommendedRoBtn" style="flex:1;" title="按平距检核最稳健的长边自动选定首尾 RO 并同步固定点坐标至平差表">✓ 采用推荐 RO 同步导线</button>
-              <button class="btn btn-sm" id="clearFpBtn">清空</button>
+            <div class="fp-controls">
+              <div class="field">
+                <label>网格比例因子 Scale Factor（默认 1.000000）</label>
+                <input class="input mono" id="originScaleFactor" inputmode="decimal" value="1.000000" />
+              </div>
+              <label class="check-inline" style="margin-top:7px;" title="香港 2+1 测量模式默认仅检核 2D 平面；勾选后同步显示全站仪三角高差参考值">
+                <input type="checkbox" id="optShowHeightCheck" />
+                <span>2+1 可选：显示全站仪三角高差参考 (ΔH)</span>
+              </label>
+              <div class="btn-row" style="margin-top:7px;">
+                <button class="btn btn-primary" id="runOriginCheckBtn" style="flex:1;">🔍 执行固定点与往返检核</button>
+              </div>
+              <div class="btn-row" style="margin-top:6px;">
+                <button class="btn btn-amber btn-sm" id="applyRecommendedRoBtn" style="flex:1;" title="按平距检核最稳健的长边自动选定首尾 RO 并同步固定点坐标至平差表">✓ 采用推荐 RO 同步导线</button>
+                <button class="btn btn-sm" id="clearFpBtn">清空</button>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div id="originCheckResultBox">
-          <div class="notice info">导入 GSI 并粘贴固定点坐标后，自动检验 Start/End Setup 的<b>夹角误差、方位角误差、平距误差</b>及<b>相邻测站往返平距差</b>，同步判定 ESPG Primary / Secondary 限差。</div>
+          <div id="originCheckResultBox">
+            <div class="notice info">导入 GSI 并粘贴固定点坐标后，自动检验 Start/End Setup 的<b>夹角误差、方位角误差、平距误差</b>及<b>相邻测站往返平距差</b>，同步判定 ESPG Primary / Secondary 限差。</div>
+          </div>
         </div>
       </section>
 
       <!-- STEP 3: Station & Multi-Set Reduction Table -->
-      <section class="card">
+      <section class="card collapsible-card" id="step3Card">
         <div class="card-head">
-          <div class="card-title">
+          <div class="card-title collapsible-trigger">
             <span class="step-badge">STEP 3</span>
             <span>测站归算与外业测回检核表（ESPG §3.5.1 · 盘左/盘右 · 2C · 测回较差 · 往返边长）</span>
           </div>
-          <span style="font-size:11.5px; color:var(--text-muted);" id="stationCountHint">尚未导入测站</span>
+          <div class="btn-row">
+            <span style="font-size:11.5px; color:var(--text-muted);" id="stationCountHint">尚未导入测站</span>
+            <button type="button" class="collapse-btn" data-collapse-toggle aria-expanded="true" title="收起/展开 STEP 3">▾ 收起</button>
+          </div>
         </div>
 
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>测站</th>
-                <th>观测方法</th>
-                <th>后视 BS</th>
-                <th>前视 FS</th>
-                <th>右角 (DD.MMSS / DMS)</th>
-                <th>2C / 测回差</th>
-                <th>平距 (m)</th>
-                <th>往返差 / 测距差</th>
-                <th>仅定向</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="stationTableBody">
-              <tr><td colspan="11" style="text-align:center; color:var(--text-muted); padding:14px;">请点击上方导入 .GSI 文件或加载内置示范样例</td></tr>
-            </tbody>
-          </table>
+        <div class="card-body">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>测站</th>
+                  <th>观测方法</th>
+                  <th>后视 BS</th>
+                  <th>前视 FS</th>
+                  <th>右角 (DD.MMSS / DMS)</th>
+                  <th>2C / 测回差</th>
+                  <th>平距 (m)</th>
+                  <th>往返差 / 测距差</th>
+                  <th>仅定向</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="stationTableBody">
+                <tr><td colspan="11" style="text-align:center; color:var(--text-muted); padding:14px;">请点击上方导入 .GSI 文件或加载内置示范样例</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <!-- STEP 4: Traverse Type & Known Control Points -->
-      <section class="card">
+      <section class="card collapsible-card" id="step4Card">
         <div class="card-head">
-          <div class="card-title">
+          <div class="card-title collapsible-trigger">
             <span class="step-badge">STEP 4</span>
             <span>导线类型与已知控制点（2D Bowditch 平面平差参数）</span>
           </div>
-          <div class="seg-group" id="traverseModeGroup">
-            <button type="button" class="seg-btn active" data-mode="link">附合导线 (Closed Link)</button>
-            <button type="button" class="seg-btn" data-mode="loop">闭合导线 (Closed Loop)</button>
+          <div class="btn-row">
+            <div class="seg-group" id="traverseModeGroup">
+              <button type="button" class="seg-btn active" data-mode="link">附合导线 (Closed Link)</button>
+              <button type="button" class="seg-btn" data-mode="loop">闭合导线 (Closed Loop)</button>
+            </div>
+            <button type="button" class="collapse-btn" data-collapse-toggle aria-expanded="true" title="收起/展开 STEP 4">▾ 收起</button>
           </div>
         </div>
 
-        <div class="grid-2">
-          <!-- Start Control -->
-          <div class="card" style="background:var(--surface-alt); padding:10px;">
-            <div style="font-weight:800; font-size:12.5px; color:var(--amber); margin-bottom:8px;">起算控制（Start Known Station &amp; BS RO）</div>
-            <div class="grid-3">
-              <div class="field">
-                <label>起算站 E (Easting)</label>
-                <input class="input mono" id="ctrl-start-e" inputmode="decimal" placeholder="例如 843178.423" />
+        <div class="card-body">
+          <div class="grid-2">
+            <!-- Start Control -->
+            <div class="card" style="background:var(--surface-alt); padding:10px;">
+              <div style="font-weight:800; font-size:12.5px; color:var(--amber); margin-bottom:8px;">起算控制（Start Known Station &amp; BS RO）</div>
+              <div class="grid-3">
+                <div class="field">
+                  <label>起算站 E (Easting)</label>
+                  <input class="input mono" id="ctrl-start-e" inputmode="decimal" placeholder="例如 843178.423" />
+                </div>
+                <div class="field">
+                  <label>起算站 N (Northing)</label>
+                  <input class="input mono" id="ctrl-start-n" inputmode="decimal" placeholder="例如 832273.915" />
+                </div>
+                <div class="field">
+                  <label>起始后视方位角 (DD.MMSS)</label>
+                  <input class="input mono" id="ctrl-start-brg" placeholder="自动由RO算或手输" />
+                </div>
               </div>
-              <div class="field">
-                <label>起算站 N (Northing)</label>
-                <input class="input mono" id="ctrl-start-n" inputmode="decimal" placeholder="例如 832273.915" />
-              </div>
-              <div class="field">
-                <label>起始后视方位角 (DD.MMSS)</label>
-                <input class="input mono" id="ctrl-start-brg" placeholder="自动由RO算或手输" />
+              <div class="grid-2" style="margin-top:8px;">
+                <div class="field">
+                  <label>起始后视点 RO_Start E（可选）</label>
+                  <input class="input mono" id="ctrl-ro-start-e" inputmode="decimal" placeholder="可选" />
+                </div>
+                <div class="field">
+                  <label>起始后视点 RO_Start N（可选）</label>
+                  <input class="input mono" id="ctrl-ro-start-n" inputmode="decimal" placeholder="可选" />
+                </div>
               </div>
             </div>
-            <div class="grid-2" style="margin-top:8px;">
-              <div class="field">
-                <label>起始后视点 RO_Start E（可选）</label>
-                <input class="input mono" id="ctrl-ro-start-e" inputmode="decimal" placeholder="可选" />
+
+            <!-- Closing Control -->
+            <div class="card" style="background:var(--surface-alt); padding:10px;" id="closingControlBox">
+              <div style="font-weight:800; font-size:12.5px; color:var(--amber); margin-bottom:8px;" id="closingControlTitle">闭合控制（End Known Station &amp; Closing RO）</div>
+              <div class="grid-3" id="closingEndCoordRow">
+                <div class="field">
+                  <label>终点站 E (Easting)</label>
+                  <input class="input mono" id="ctrl-end-e" inputmode="decimal" placeholder="附合终点 E" />
+                </div>
+                <div class="field">
+                  <label>终点站 N (Northing)</label>
+                  <input class="input mono" id="ctrl-end-n" inputmode="decimal" placeholder="附合终点 N" />
+                </div>
+                <div class="field">
+                  <label>闭合已知方位角 (可选)</label>
+                  <input class="input mono" id="ctrl-end-brg" placeholder="自动由RO算或手输" />
+                </div>
               </div>
-              <div class="field">
-                <label>起始后视点 RO_Start N（可选）</label>
-                <input class="input mono" id="ctrl-ro-start-n" inputmode="decimal" placeholder="可选" />
+              <div class="grid-2" style="margin-top:8px;" id="closingRoCoordRow">
+                <div class="field">
+                  <label>闭合定向点 RO_End E（可选）</label>
+                  <input class="input mono" id="ctrl-ro-end-e" inputmode="decimal" placeholder="可选" />
+                </div>
+                <div class="field">
+                  <label>闭合定向点 RO_End N（可选）</label>
+                  <input class="input mono" id="ctrl-ro-end-n" inputmode="decimal" placeholder="可选" />
+                </div>
               </div>
             </div>
           </div>
 
-          <!-- Closing Control -->
-          <div class="card" style="background:var(--surface-alt); padding:10px;" id="closingControlBox">
-            <div style="font-weight:800; font-size:12.5px; color:var(--amber); margin-bottom:8px;" id="closingControlTitle">闭合控制（End Known Station &amp; Closing RO）</div>
-            <div class="grid-3" id="closingEndCoordRow">
-              <div class="field">
-                <label>终点站 E (Easting)</label>
-                <input class="input mono" id="ctrl-end-e" inputmode="decimal" placeholder="附合终点 E" />
-              </div>
-              <div class="field">
-                <label>终点站 N (Northing)</label>
-                <input class="input mono" id="ctrl-end-n" inputmode="decimal" placeholder="附合终点 N" />
-              </div>
-              <div class="field">
-                <label>闭合已知方位角 (可选)</label>
-                <input class="input mono" id="ctrl-end-brg" placeholder="自动由RO算或手输" />
-              </div>
+          <div class="grid-4" style="margin-top:10px; align-items:end;">
+            <div class="field">
+              <label>自定义角度限差系数 c（±c″√n）</label>
+              <input class="input mono" id="tol-angle-c" inputmode="decimal" value="20" />
             </div>
-            <div class="grid-2" style="margin-top:8px;" id="closingRoCoordRow">
-              <div class="field">
-                <label>闭合定向点 RO_End E（可选）</label>
-                <input class="input mono" id="ctrl-ro-end-e" inputmode="decimal" placeholder="可选" />
-              </div>
-              <div class="field">
-                <label>闭合定向点 RO_End N（可选）</label>
-                <input class="input mono" id="ctrl-ro-end-n" inputmode="decimal" placeholder="可选" />
-              </div>
+            <div class="field">
+              <label>自定义相对精度下限（1 : N）</label>
+              <input class="input mono" id="tol-ratio-n" inputmode="decimal" value="10000" />
             </div>
+            <div class="field">
+              <label>坐标小数位</label>
+              <select class="select mono" id="coord-decimals">
+                <option value="3" selected>3 位 (mm)</option>
+                <option value="4">4 位 (0.1mm)</option>
+              </select>
+            </div>
+            <button class="btn btn-primary" id="runBowditchBtn" style="height:35px;">▶ 执行 Bowditch 平差</button>
           </div>
+          <div id="solveMsgBox"></div>
         </div>
-
-        <div class="grid-4" style="margin-top:10px; align-items:end;">
-          <div class="field">
-            <label>自定义角度限差系数 c（±c″√n）</label>
-            <input class="input mono" id="tol-angle-c" inputmode="decimal" value="20" />
-          </div>
-          <div class="field">
-            <label>自定义相对精度下限（1 : N）</label>
-            <input class="input mono" id="tol-ratio-n" inputmode="decimal" value="10000" />
-          </div>
-          <div class="field">
-            <label>坐标小数位</label>
-            <select class="select mono" id="coord-decimals">
-              <option value="3" selected>3 位 (mm)</option>
-              <option value="4">4 位 (0.1mm)</option>
-            </select>
-          </div>
-          <button class="btn btn-primary" id="runBowditchBtn" style="height:35px;">▶ 执行 Bowditch 平差</button>
-        </div>
-        <div id="solveMsgBox"></div>
       </section>
 
       <!-- STEP 5: Final Adjusted Results, HK ESPG Dual-Grade Compliance, Custom Export & CAD Diagram -->
-      <section class="card">
+      <section class="card collapsible-card" id="step5Card">
         <div class="card-head">
-          <div class="card-title">
+          <div class="card-title collapsible-trigger">
             <span class="step-badge">STEP 5</span>
             <span>最终平差成果 · 香港 ESPG 双级评定 · 自定义格式导出与 CAD 示意图</span>
           </div>
@@ -276,137 +297,140 @@
             <button class="btn btn-sm" id="exportReportCsvBtn">导出平差明细 CSV</button>
             <button class="btn btn-sm" id="exportKsheetCsvBtn">导出 Ksheet CSV</button>
             <button class="btn btn-sm" id="exportKsheetTxtBtn">导出 Ksheet TXT</button>
+            <button type="button" class="collapse-btn" data-collapse-toggle aria-expanded="true" title="收起/展开 STEP 5">▾ 收起</button>
           </div>
         </div>
 
-        <div class="kpi-grid" id="kpiGrid">
-          <div class="kpi-card">
-            <div class="kpi-k">角度闭合差 fβ</div>
-            <div class="kpi-v" id="kpi-ang">—</div>
-            <div class="kpi-sub" id="kpi-ang-sub">等待计算</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-k">坐标闭合差 fE / fN</div>
-            <div class="kpi-v" id="kpi-en">—</div>
-            <div class="kpi-sub" id="kpi-en-sub">—</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-k">全长闭合差 fs</div>
-            <div class="kpi-v" id="kpi-fs">—</div>
-            <div class="kpi-sub" id="kpi-fs-sub">—</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-k">相对闭合精度</div>
-            <div class="kpi-v" id="kpi-ratio">—</div>
-            <div class="kpi-sub" id="kpi-ratio-sub">—</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-k">导线总长 / ESPG 结论</div>
-            <div class="kpi-v" id="kpi-len">—</div>
-            <div class="kpi-sub" id="kpi-status-sub">—</div>
-          </div>
-        </div>
-
-        <!-- HK ESPG Chapter 3 Dual-Grade Compliance Matrix -->
-        <div id="espgComplianceBox" style="margin-bottom:12px;"></div>
-
-        <!-- Final Adjusted Coordinates Sheet (HK Staggered Format) + Custom Export Controls -->
-        <div class="final-sheet-card">
-          <div class="card-head" style="margin-bottom:8px;">
-            <span style="font-size:13px; font-weight:800; color:var(--amber);">最终平差成果表（Final Adjusted Traverse Sheet · 交错式 Bearing / Distance / adj.N / adj.E / Mark）</span>
-            <label class="check-inline" title="香港 2+1 模式默认不带入高程；勾选后用全站仪往返三角高差按边长平差估算新站参考 RL">
-              <input type="checkbox" id="optTrigRlEstimate" />
-              <span>2+1 可选：附带三角高程估算 RL</span>
-            </label>
-          </div>
-
-          <div class="table-wrap" style="margin-top:0;">
-            <table class="staggered-table">
-              <thead>
-                <tr id="finalSheetHeadRow">
-                  <th>Station</th>
-                  <th>Bearing (DD.MMSS)</th>
-                  <th>Distance (m)</th>
-                  <th>adj. Northing</th>
-                  <th>adj. Easting</th>
-                  <th>Mark</th>
-                </tr>
-              </thead>
-              <tbody id="finalSheetBody">
-                <tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:14px;">点击「执行 Bowditch 平差」生成最终成果表</td></tr>
-              </tbody>
-            </table>
-          </div>
-
-          <!-- Custom Format Coordinate Exporter -->
-          <div class="custom-export-bar">
-            <div class="field">
-              <label>导出坐标格式</label>
-              <select class="select mono" id="exportCoordOrder">
-                <option value="P_E_N">P E N（2+1 平面）</option>
-                <option value="P_N_E">P N E（2+1 平面）</option>
-                <option value="P_E_N_RL" selected>P E N RL</option>
-                <option value="P_N_E_RL">P N E RL</option>
-              </select>
+        <div class="card-body">
+          <div class="kpi-grid" id="kpiGrid">
+            <div class="kpi-card">
+              <div class="kpi-k">角度闭合差 fβ</div>
+              <div class="kpi-v" id="kpi-ang">—</div>
+              <div class="kpi-sub" id="kpi-ang-sub">等待计算</div>
             </div>
-            <div class="field">
-              <label>分隔符与文件类型</label>
-              <select class="select mono" id="exportCoordDelim">
-                <option value="csv" selected>CSV（逗号 ,）</option>
-                <option value="tab">TXT（Tab 制表符）</option>
-                <option value="space">TXT（空格分隔）</option>
-              </select>
+            <div class="kpi-card">
+              <div class="kpi-k">坐标闭合差 fE / fN</div>
+              <div class="kpi-v" id="kpi-en">—</div>
+              <div class="kpi-sub" id="kpi-en-sub">—</div>
             </div>
-            <div class="field">
-              <label>导出点范围</label>
-              <select class="select" id="exportCoordScope">
-                <option value="all" selected>全部点 (OTSM + NTSM)</option>
-                <option value="ntsm">仅新测站 (NTSM)</option>
-              </select>
+            <div class="kpi-card">
+              <div class="kpi-k">全长闭合差 fs</div>
+              <div class="kpi-v" id="kpi-fs">—</div>
+              <div class="kpi-sub" id="kpi-fs-sub">—</div>
             </div>
-            <div class="export-checks">
-              <label class="check-inline"><input type="checkbox" id="exportIncludeHeader" checked /><span>含表头</span></label>
-              <label class="check-inline"><input type="checkbox" id="exportIncludeMark" checked /><span>含 Mark</span></label>
+            <div class="kpi-card">
+              <div class="kpi-k">相对闭合精度</div>
+              <div class="kpi-v" id="kpi-ratio">—</div>
+              <div class="kpi-sub" id="kpi-ratio-sub">—</div>
             </div>
-            <button class="btn btn-primary" id="exportCustomCoordsBtn" style="height:35px;">⬇ 导出自定义坐标</button>
+            <div class="kpi-card">
+              <div class="kpi-k">导线总长 / ESPG 结论</div>
+              <div class="kpi-v" id="kpi-len">—</div>
+              <div class="kpi-sub" id="kpi-status-sub">—</div>
+            </div>
           </div>
-        </div>
 
-        <div class="split-results" style="margin-top:12px;">
-          <div>
-            <div style="font-size:12.5px; font-weight:800; margin-bottom:4px;">Bowditch 逐边改正计算明细表</div>
-            <div class="table-wrap">
-              <table>
+          <!-- HK ESPG Chapter 3 Dual-Grade Compliance Matrix -->
+          <div id="espgComplianceBox" style="margin-bottom:12px;"></div>
+
+          <!-- Final Adjusted Coordinates Sheet (HK Staggered Format: adj.E before adj.N) + Custom Export Controls -->
+          <div class="final-sheet-card">
+            <div class="card-head" style="margin-bottom:8px;">
+              <span style="font-size:13px; font-weight:800; color:var(--amber);">最终平差成果表（Final Adjusted Traverse Sheet · 交错式 Bearing / Distance / adj.E / adj.N / Mark）</span>
+              <label class="check-inline" title="香港 2+1 模式默认不带入高程；勾选后用全站仪往返/单向三角高差按边长平差估算新站参考 RL">
+                <input type="checkbox" id="optTrigRlEstimate" />
+                <span>2+1 可选：附带三角高程估算 RL</span>
+              </label>
+            </div>
+
+            <div class="table-wrap" style="margin-top:0;">
+              <table class="staggered-table">
                 <thead>
-                  <tr>
-                    <th>导线边</th>
-                    <th>改正方位角</th>
-                    <th>平距 (m)</th>
-                    <th>ΔE (m)</th>
-                    <th>ΔN (m)</th>
-                    <th>vE (mm)</th>
-                    <th>vN (mm)</th>
-                    <th>平差后 E</th>
-                    <th>平差后 N</th>
+                  <tr id="finalSheetHeadRow">
+                    <th>Station</th>
+                    <th>Bearing (DD.MMSS)</th>
+                    <th>Distance (m)</th>
+                    <th>adj. Easting</th>
+                    <th>adj. Northing</th>
+                    <th>Mark</th>
                   </tr>
                 </thead>
-                <tbody id="resultTableBody">
-                  <tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:14px;">点击「执行 Bowditch 平差」查看计算成果</td></tr>
+                <tbody id="finalSheetBody">
+                  <tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:14px;">点击「执行 Bowditch 平差」生成最终成果表</td></tr>
                 </tbody>
               </table>
             </div>
+
+            <!-- Custom Format Coordinate Exporter (Default preset: P E N RL | TXT Tab | NTSM only | no header | no Mark) -->
+            <div class="custom-export-bar">
+              <div class="field">
+                <label>导出坐标格式</label>
+                <select class="select mono" id="exportCoordOrder">
+                  <option value="P_E_N">P E N（2+1 平面）</option>
+                  <option value="P_N_E">P N E（2+1 平面）</option>
+                  <option value="P_E_N_RL" selected>P E N RL</option>
+                  <option value="P_N_E_RL">P N E RL</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>分隔符与文件类型</label>
+                <select class="select mono" id="exportCoordDelim">
+                  <option value="csv">CSV（逗号 ,）</option>
+                  <option value="tab" selected>TXT（Tab 制表符）</option>
+                  <option value="space">TXT（空格分隔）</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>导出点范围</label>
+                <select class="select" id="exportCoordScope">
+                  <option value="all">全部点 (OTSM + NTSM)</option>
+                  <option value="ntsm" selected>仅新测站 (NTSM)</option>
+                </select>
+              </div>
+              <div class="export-checks">
+                <label class="check-inline"><input type="checkbox" id="exportIncludeHeader" /><span>含表头</span></label>
+                <label class="check-inline"><input type="checkbox" id="exportIncludeMark" /><span>含 Mark</span></label>
+              </div>
+              <button class="btn btn-primary" id="exportCustomCoordsBtn" style="height:35px;">⬇ 导出自定义坐标</button>
+            </div>
           </div>
 
-          <div>
-            <div class="card-head" style="margin-bottom:6px;">
-              <span style="font-size:12.5px; font-weight:800;">导线网示意图（△已知点 · ●导线点 · 虚线放大闭合差）</span>
-              <div class="btn-row">
-                <button class="btn btn-sm" id="diagZoomInBtn">＋</button>
-                <button class="btn btn-sm" id="diagZoomOutBtn">－</button>
-                <button class="btn btn-sm" id="diagResetBtn">Fit</button>
+          <div class="split-results" style="margin-top:12px;">
+            <div>
+              <div style="font-size:12.5px; font-weight:800; margin-bottom:4px;">Bowditch 逐边改正计算明细表</div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>导线边</th>
+                      <th>改正方位角</th>
+                      <th>平距 (m)</th>
+                      <th>ΔE (m)</th>
+                      <th>ΔN (m)</th>
+                      <th>vE (mm)</th>
+                      <th>vN (mm)</th>
+                      <th>平差后 E</th>
+                      <th>平差后 N</th>
+                    </tr>
+                  </thead>
+                  <tbody id="resultTableBody">
+                    <tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:14px;">点击「执行 Bowditch 平差」查看计算成果</td></tr>
+                  </tbody>
+                </table>
               </div>
             </div>
-            <canvas class="diagram-canvas" id="traverseCanvas"></canvas>
+
+            <div>
+              <div class="card-head" style="margin-bottom:6px;">
+                <span style="font-size:12.5px; font-weight:800;">导线网示意图（△已知点 · ●导线点 · 虚线放大闭合差）</span>
+                <div class="btn-row">
+                  <button class="btn btn-sm" id="diagZoomInBtn">＋</button>
+                  <button class="btn btn-sm" id="diagZoomOutBtn">－</button>
+                  <button class="btn btn-sm" id="diagResetBtn">Fit</button>
+                </div>
+              </div>
+              <canvas class="diagram-canvas" id="traverseCanvas"></canvas>
+            </div>
           </div>
         </div>
       </section>

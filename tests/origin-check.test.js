@@ -158,8 +158,32 @@ test('Evaluates HK ESPG (2025) Chapter 3 Origin Check & Traverse Dual-Grade comp
   assert.equal(origin.reciprocal.legs[3].toLabel, 'C7N105');
 
   // v1.2 checks: Optional 2+1 trig height estimation
-  const estRls = E.estimateOptionalTrigHeights(bowditchRes, origin.reciprocal, fps);
+  const estRls = E.estimateOptionalTrigHeights(bowditchRes, origin.reciprocal, fps, {}, parsed);
   assert.ok(Math.abs(estRls.get('WF72') - 9.722) < 1e-6);
   assert.ok(Math.abs(estRls.get('N105') - 10.832) < 1e-6);
   assert.ok(estRls.get('WF182') > 9.4 && estRls.get('WF182') < 9.6);
+
+  // v1.3 check: trig height estimation still succeeds when terminal station is NOT closing-only (includes one-way leg N105 -> WF106)
+  const bowditchWithTail = B.solveBowditchTraverse({
+    mode: 'link',
+    startPoint: fpMap.get('WF72'),
+    endPoint: fpMap.get('WF106'),
+    startBsBearingDeg: B.bearingBetween(fpMap.get('WF72'), fpMap.get('WF73')),
+    closingBearingDeg: null,
+    setups: built.stations.map((st) => ({
+      station: st.station,
+      bs: st.bs,
+      fs: st.fs,
+      angleDeg: st.meanAngleDeg,
+      distToFs: st.legDist,
+      isClosingOrientation: false
+    }))
+  });
+  assert.equal(bowditchWithTail.valid, true);
+  const estTailRls = E.estimateOptionalTrigHeights(bowditchWithTail, origin.reciprocal, fps, {}, parsed);
+  assert.ok(estTailRls.get('WF182') > 9.4 && estTailRls.get('WF182') < 9.6);
+  assert.ok(estTailRls.get('WF183') > 9.4 && estTailRls.get('WF183') < 9.6);
+  assert.ok(estTailRls.get('WF184') > 9.8 && estTailRls.get('WF184') < 10.05);
+  assert.ok(Math.abs(estTailRls.get('N105') - 10.832) < 1e-6);
+  assert.ok(Math.abs(estTailRls.get('WF106') - 12.810) < 1e-6);
 });

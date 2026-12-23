@@ -603,10 +603,14 @@
   /**
    * Optional 2+1 helper: estimate adjusted RL along traverse legs via trig height traversing
    * (only used when user explicitly enables the optional RL estimation toggle).
+   * Uses reciprocal mean ΔH when available, and falls back to one-way trig ΔH from gsiParsed
+   * (e.g. when terminal station is not marked closing-only and includes a one-way leg to closing RO).
    */
-  function estimateOptionalTrigHeights(bowditchRes, reciprocalRes, fixedPoints = [], aliases = {}) {
+  function estimateOptionalTrigHeights(bowditchRes, reciprocalRes, fixedPoints = [], aliases = {}, gsiParsed = null) {
     const rlMap = new Map();
     if (!bowditchRes || !bowditchRes.valid) return rlMap;
+
+    const G = global.LeicaGsi;
 
     // Seed known OTSM RLs from fixedPoints
     for (const pt of bowditchRes.adjustedStations) {
@@ -623,35 +627,107 @@
     if (!Number.isFinite(startRl)) return rlMap;
 
     const recipLegs = (reciprocalRes && reciprocalRes.legs) || [];
+    const blocks = gsiParsed && gsiParsed.valid && Array.isArray(gsiParsed.stationBlocks) ? gsiParsed.stationBlocks : [];
+
+    const lookupOneWayDh = (fromName, toName) => {
+      if (!G || typeof G.reduceTargetInBlock !== 'function' || !blocks.length) return null;
+      const fromUpper = String(fromName || '').toUpperCase();
+      const toUpper = String(toName || '').toUpperCase();
+      for (const blk of blocks) {
+        if (String(blk.station || '').toUpperCase() === fromUpper) {
+          const hit = blk.observations.find((o) => String(o.target || '').toUpperCase() === toUpper);
+          if (hit) {
+            const red = G.reduceTargetInBlock(blk, hit.target);
+            if (Number.isFinite(red.meanDh)) return red.meanDh;
+          }
+        }
+      }
+      for (const blk of blocks) {
+        if (String(blk.station || '').toUpperCase() === toUpper) {
+          const hit = blk.observations.find((o) => String(o.target || '').toUpperCase() === fromUpper);
+          if (hit) {
+            const red = G.reduceTargetInBlock(blk, hit.target);
+            if (Number.isFinite(red.meanDh)) return -red.meanDh;
+          }
+        }
+      }
+      return null;
+    };
+
     const legDhs = [];
     let totalDist = 0;
 
     for (const leg of bowditchRes.legResults) {
+      let dh = null;
       const match = recipLegs.find(
         (r) =>
           (r.fromGsi === leg.from && r.toGsi === leg.to) ||
           (r.fromGsi === leg.to && r.toGsi === leg.from)
       );
-      if (!match || !Number.isFinite(match.meanDh)) return rlMap; // incomplete trig heights
-      const dh = match.fromGsi === leg.from ? match.meanDh : -match.meanDh;
+      if (match && Number.isFinite(match.meanDh)) {
+        dh = match.fromGsi === leg.from ? match.meanDh : -match.meanDh;
+      } else {
+        dh = lookupOneWayDh(leg.from, leg.to);
+      }
+      if (!Number.isFinite(dh)) return rlMap;
       legDhs.push({ to: leg.to, dist: leg.distance, dh });
       totalDist += leg.distance;
     }
 
     if (!legDhs.length || totalDist <= 1e-9) return rlMap;
 
-    const sumDh = legDhs.reduce((s, x) => s + x.dh, 0);
-    const misclosureH = Number.isFinite(endRl) ? startRl + sumDh - endRl : 0;
-
+    // Distribute height misclosure proportionally to distance between known RL stations (or open-propagate if no end RL)
     let curRl = startRl;
+    const rawRls = [startRl];
+    for (const item of legDhs) {
+      curRl += item.dh;
+      rawRls.push(curRl);
+    }
+
+    // If intermediate or terminal stations have known RLs, adjust piecewise between known RLs
+    const knownIndices = [0];
     for (let i = 0; i < legDhs.length; i++) {
-      const item = legDhs[i];
-      const corrH = -misclosureH * (item.dist / totalDist);
-      curRl += item.dh + corrH;
-      if (i === legDhs.length - 1 && Number.isFinite(endRl)) {
-        rlMap.set(item.to, endRl);
-      } else {
-        rlMap.set(item.to, curRl);
+      if (rlMap.has(legDhs[i].to)) knownIndices.push(i + 1);
+    }
+
+    if (knownIndices.length === 1) {
+      // Only start RL is known -> unadjusted propagation
+      for (let i = 0; i < legDhs.length; i++) {
+        rlMap.set(legDhs[i].to, rawRls[i + 1]);
+      }
+      return rlMap;
+    }
+
+    for (let s = 0; s < knownIndices.length - 1; s++) {
+      const aIdx = knownIndices[s];
+      const bIdx = knownIndices[s + 1];
+      const aName = aIdx === 0 ? startName : legDhs[aIdx - 1].to;
+      const bName = legDhs[bIdx - 1].to;
+      const aRl = rlMap.get(aName);
+      const bRl = rlMap.get(bName);
+      let segDist = 0;
+      let segSumDh = 0;
+      for (let k = aIdx; k < bIdx; k++) {
+        segDist += legDhs[k].dist;
+        segSumDh += legDhs[k].dh;
+      }
+      const misclosureH = aRl + segSumDh - bRl;
+      let runRl = aRl;
+      for (let k = aIdx; k < bIdx; k++) {
+        const corrH = segDist > 1e-9 ? -misclosureH * (legDhs[k].dist / segDist) : 0;
+        runRl += legDhs[k].dh + corrH;
+        if (k === bIdx - 1) rlMap.set(legDhs[k].to, bRl);
+        else rlMap.set(legDhs[k].to, runRl);
+      }
+    }
+
+    // Any trailing stations after the last known RL
+    const lastKnownIdx = knownIndices[knownIndices.length - 1];
+    if (lastKnownIdx < legDhs.length) {
+      let runRl = rlMap.get(legDhs[lastKnownIdx - 1].to);
+      for (let k = lastKnownIdx; k < legDhs.length; k++) {
+        runRl += legDhs[k].dh;
+        rlMap.set(legDhs[k].to, runRl);
       }
     }
     return rlMap;
