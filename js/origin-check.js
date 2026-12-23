@@ -1,6 +1,6 @@
 /**
  * Traverse Pro - Hong Kong ESPG (2025 Edition) Chapter 3
- * Fixed Point Origin Check & Dual-Grade (Primary / Secondary Traverse) Compliance Engine
+ * Fixed Point Origin Check, Reciprocal Leg QC & Dual-Grade (Primary / Secondary Traverse) Engine
  * Pure JavaScript, zero dependencies.
  *
  * Reference:
@@ -93,7 +93,7 @@
   /**
    * Parse Fixed Point list text in flexible formats:
    *   P   E   N   [RL]
-   * Supports tab, comma, or whitespace separation; skips header rows like "P E N RL" or "Point,Easting,Northing,RL".
+   * Supports tab, comma, or whitespace separation; skips header rows.
    */
   function parseFixedPointsText(text) {
     const clean = String(text || '').replace(/^\uFEFF/, '');
@@ -114,7 +114,6 @@
       const rlRaw = parts.length >= 4 ? parts[3].replace(/,/g, '') : '';
       const rl = rlRaw !== '' && Number.isFinite(Number(rlRaw)) ? Number(rlRaw) : null;
 
-      // Skip header lines where E/N are non-numeric
       if (!Number.isFinite(e) || !Number.isFinite(n)) continue;
 
       const pt = { name, e, n, rl, lineNo: i + 1 };
@@ -138,21 +137,18 @@
     const raw = String(gsiName || '').trim();
     if (!raw || !Array.isArray(fixedPoints) || fixedPoints.length === 0) return null;
 
-    // 1. Explicit manual alias
     if (aliases && Object.prototype.hasOwnProperty.call(aliases, raw)) {
       const targetFpName = aliases[raw];
-      if (!targetFpName) return null; // explicitly unbound
+      if (!targetFpName) return null;
       const found = fixedPoints.find((p) => p.name.toUpperCase() === String(targetFpName).toUpperCase());
       if (found) return { fp: found, matchType: 'manual' };
     }
 
     const upper = raw.toUpperCase();
 
-    // 2. Exact match (case-insensitive)
     const exact = fixedPoints.find((p) => p.name.toUpperCase() === upper);
     if (exact) return { fp: exact, matchType: 'exact' };
 
-    // 3. Unique suffix match (e.g. GSI "N105" -> FP "C7N105", or FP "N105" -> GSI "C7N105")
     if (upper.length >= 3) {
       const suffixMatches = fixedPoints.filter((p) => {
         const pu = p.name.toUpperCase();
@@ -167,8 +163,165 @@
   }
 
   /**
+   * Build full point-mapping list (separated into OTSM fixed points vs NTSM new stations)
+   * across all stations and observed targets in a parsed GSI file.
+   */
+  function buildPointMappings(gsiParsed, fixedPoints = [], aliases = {}) {
+    if (!gsiParsed || !gsiParsed.valid || !Array.isArray(gsiParsed.stationBlocks)) {
+      return { all: [], otsm: [], ntsm: [] };
+    }
+    const fps = Array.isArray(fixedPoints) ? fixedPoints : [];
+    const seen = new Map();
+
+    const register = (gsiName, isOccupied) => {
+      if (!gsiName) return;
+      if (!seen.has(gsiName)) {
+        const hit = matchFixedPointName(gsiName, fps, aliases);
+        seen.set(gsiName, {
+          gsiName,
+          fpName: hit ? hit.fp.name : '',
+          fp: hit ? hit.fp : null,
+          matchType: hit ? hit.matchType : 'none',
+          mark: hit ? 'OTSM' : 'NTSM',
+          isOccupied: Boolean(isOccupied)
+        });
+      } else if (isOccupied) {
+        seen.get(gsiName).isOccupied = true;
+      }
+    };
+
+    for (const blk of gsiParsed.stationBlocks) {
+      register(blk.station, true);
+      for (const o of blk.observations) {
+        register(o.target, false);
+      }
+    }
+
+    const all = Array.from(seen.values());
+    const otsm = all.filter((m) => m.mark === 'OTSM');
+    const ntsm = all.filter((m) => m.mark === 'NTSM');
+    return { all, otsm, ntsm };
+  }
+
+  /**
+   * Evaluate reciprocal (forward A->B vs backward B->A) observation checks across all station pairs
+   * in parsed GSI data (e.g., WF72->WF182 vs WF182->WF72).
+   * Used for field QC (ESPG §3.5.1(b) reciprocal HD diff ≤ 10 mm); does not alter Bowditch formula itself.
+   */
+  function evaluateReciprocalChecks(gsiParsed, fixedPoints = [], options = {}) {
+    if (!gsiParsed || !gsiParsed.valid || !Array.isArray(gsiParsed.stationBlocks)) {
+      return { valid: false, legs: [], allHdPass: true, maxHdDiffMm: null };
+    }
+    const G = global.LeicaGsi;
+    if (!G || typeof G.reduceTargetInBlock !== 'function') {
+      return { valid: false, legs: [], allHdPass: true, maxHdDiffMm: null };
+    }
+
+    const aliases = options.aliases || {};
+    const scaleFactor = Number.isFinite(options.scaleFactor) && options.scaleFactor > 0 ? options.scaleFactor : 1.0;
+    const blocks = gsiParsed.stationBlocks;
+    const legs = [];
+    const seenPairs = new Set();
+
+    const displayPoint = (gsiName) => {
+      const m = matchFixedPointName(gsiName, fixedPoints, aliases);
+      return {
+        gsiName,
+        fpName: m ? m.fp.name : gsiName,
+        mark: m ? 'OTSM' : 'NTSM'
+      };
+    };
+
+    for (let i = 0; i < blocks.length; i++) {
+      const blkA = blocks[i];
+      for (let j = i + 1; j < blocks.length; j++) {
+        const blkB = blocks[j];
+        if (blkA.station === blkB.station) continue;
+
+        const aSeesB = blkA.observations.some((o) => o.target === blkB.station);
+        const bSeesA = blkB.observations.some((o) => o.target === blkA.station);
+        if (!aSeesB || !bSeesA) continue;
+
+        const pairKey = `${blkA.id}|${blkB.id}`;
+        if (seenPairs.has(pairKey)) continue;
+        seenPairs.add(pairKey);
+
+        const redFwd = G.reduceTargetInBlock(blkA, blkB.station);
+        const redBwd = G.reduceTargetInBlock(blkB, blkA.station);
+
+        const fwdHd = Number.isFinite(redFwd.meanHd) ? redFwd.meanHd * scaleFactor : null;
+        const bwdHd = Number.isFinite(redBwd.meanHd) ? redBwd.meanHd * scaleFactor : null;
+        const meanHd = Number.isFinite(fwdHd) && Number.isFinite(bwdHd) ? (fwdHd + bwdHd) / 2 : null;
+        const hdDiffMm = Number.isFinite(fwdHd) && Number.isFinite(bwdHd) ? (fwdHd - bwdHd) * 1000 : null;
+        const hdTolMm = ESPG_STANDARDS.primary.recipDistDiffTolMm; // 10 mm for both Primary & Secondary
+        const hdPass = hdDiffMm !== null ? Math.abs(hdDiffMm) <= hdTolMm + 1e-6 : null;
+
+        // Reciprocal observed bearing difference: Hz(A->B) vs Hz(B->A) ± 180°
+        const brgDiffSec =
+          Number.isFinite(redFwd.meanHzDeg) && Number.isFinite(redBwd.meanHzDeg)
+            ? wrapSigned180(redFwd.meanHzDeg - normalizeDeg(redBwd.meanHzDeg + 180)) * 3600
+            : null;
+
+        // Optional 2+1 reference: reciprocal trig height difference closure ΔH(A->B) + ΔH(B->A)
+        const fwdDh = Number.isFinite(redFwd.meanDh) ? redFwd.meanDh : null;
+        const bwdDh = Number.isFinite(redBwd.meanDh) ? redBwd.meanDh : null;
+        const dhClosureMm = fwdDh !== null && bwdDh !== null ? (fwdDh + bwdDh) * 1000 : null;
+        const meanDh = fwdDh !== null && bwdDh !== null ? (fwdDh - bwdDh) / 2 : null;
+        const dhTolMm = ESPG_STANDARDS.primary.originHeightTolMm(1); // ±20 mm reference
+        const dhPass = dhClosureMm !== null ? Math.abs(dhClosureMm) <= dhTolMm + 1e-6 : null;
+
+        const fromInfo = displayPoint(blkA.station);
+        const toInfo = displayPoint(blkB.station);
+
+        legs.push({
+          fromBlockId: blkA.id,
+          toBlockId: blkB.id,
+          fromSetupNo: i + 1,
+          toSetupNo: j + 1,
+          fromGsi: blkA.station,
+          toGsi: blkB.station,
+          fromLabel: fromInfo.fpName,
+          toLabel: toInfo.fpName,
+          fromMark: fromInfo.mark,
+          toMark: toInfo.mark,
+          fwdHd,
+          bwdHd,
+          meanHd,
+          hdDiffMm,
+          hdTolMm,
+          hdPass,
+          fwdHzDeg: redFwd.meanHzDeg,
+          bwdHzDeg: redBwd.meanHzDeg,
+          brgDiffSec,
+          fwdDh,
+          bwdDh,
+          meanDh,
+          dhClosureMm,
+          dhTolMm,
+          dhPass
+        });
+      }
+    }
+
+    const hdDiffs = legs.map((l) => l.hdDiffMm).filter((v) => Number.isFinite(v)).map((v) => Math.abs(v));
+    const maxHdDiffMm = hdDiffs.length ? Math.max(...hdDiffs) : null;
+    const allHdPass = legs.every((l) => l.hdPass !== false);
+
+    return {
+      valid: true,
+      legs,
+      maxHdDiffMm,
+      allHdPass
+    };
+  }
+
+  /**
    * Evaluate Fixed Point Origin Checks across all station blocks in parsed GSI data.
-   * Focuses on Start Setup, End Setup, and any setup where occupied station + >= 2 targets match Fixed Points.
+   * Includes:
+   * - Included horizontal angle discrepancy (Obs - Calc)
+   * - Individual ray bearing discrepancy (Obs Hz - Calc Bearing)
+   * - Horizontal distance discrepancy (Obs HD - Calc HD)
+   * - Optional 2+1 vertical height difference reference (does not block 2D plane pass by default)
    */
   function evaluateOriginChecks(gsiParsed, fixedPoints, options = {}) {
     if (!gsiParsed || !gsiParsed.valid || !Array.isArray(gsiParsed.stationBlocks)) {
@@ -176,17 +329,28 @@
         valid: false,
         error: '请先导入有效的 Leica GSI 观测数据',
         checks: [],
-        mappings: []
+        mappings: [],
+        mappingGroups: { all: [], otsm: [], ntsm: [] },
+        reciprocal: { valid: false, legs: [], allHdPass: true, maxHdDiffMm: null }
       };
     }
 
     const fps = Array.isArray(fixedPoints) ? fixedPoints : [];
+    const aliases = options.aliases || {};
+    const scaleFactor = Number.isFinite(options.scaleFactor) && options.scaleFactor > 0 ? options.scaleFactor : 1.0;
+    const includeHeightInPass = Boolean(options.includeHeightInPass);
+
+    const mappingGroups = buildPointMappings(gsiParsed, fps, aliases);
+    const reciprocal = evaluateReciprocalChecks(gsiParsed, fps, { aliases, scaleFactor });
+
     if (fps.length < 3) {
       return {
         valid: false,
         error: 'Fixed Point 列表至少需要 3 个已知控制点（1 个设站点 + 2 个检核定向点）',
         checks: [],
-        mappings: []
+        mappings: mappingGroups.all,
+        mappingGroups,
+        reciprocal
       };
     }
 
@@ -196,33 +360,18 @@
         valid: false,
         error: '缺少 LeicaGsi 归算模块',
         checks: [],
-        mappings: []
+        mappings: mappingGroups.all,
+        mappingGroups,
+        reciprocal
       };
     }
 
-    const aliases = options.aliases || {};
-    const scaleFactor = Number.isFinite(options.scaleFactor) && options.scaleFactor > 0 ? options.scaleFactor : 1.0;
     const blocks = gsiParsed.stationBlocks;
-
-    // Collect mapping summary across all unique GSI names (stations + targets)
-    const mappingMap = new Map();
-    const resolveName = (gsiName) => {
-      if (!mappingMap.has(gsiName)) {
-        const hit = matchFixedPointName(gsiName, fps, aliases);
-        mappingMap.set(gsiName, {
-          gsiName,
-          fpName: hit ? hit.fp.name : '',
-          fp: hit ? hit.fp : null,
-          matchType: hit ? hit.matchType : 'none'
-        });
-      }
-      return mappingMap.get(gsiName);
-    };
-
+    const mappingByGsi = new Map(mappingGroups.all.map((m) => [m.gsiName, m]));
     const checks = [];
 
     blocks.forEach((blk, blkIdx) => {
-      const stnMatch = resolveName(blk.station);
+      const stnMatch = mappingByGsi.get(blk.station);
       const uniqueTargets = [];
       for (const o of blk.observations) {
         if (!uniqueTargets.includes(o.target)) uniqueTargets.push(o.target);
@@ -230,13 +379,13 @@
 
       const matchedTargets = [];
       for (const t of uniqueTargets) {
-        const tm = resolveName(t);
-        if (tm.fp && (!stnMatch.fp || tm.fp.name !== stnMatch.fp.name)) {
+        const tm = mappingByGsi.get(t);
+        if (tm && tm.fp && (!stnMatch || !stnMatch.fp || tm.fp.name !== stnMatch.fp.name)) {
           matchedTargets.push({ gsiTarget: t, fp: tm.fp, matchType: tm.matchType });
         }
       }
 
-      if (!stnMatch.fp || matchedTargets.length < 2) return;
+      if (!stnMatch || !stnMatch.fp || matchedTargets.length < 2) return;
 
       const role =
         blkIdx === 0
@@ -246,18 +395,27 @@
             : 'intermediate';
       const roleLabel =
         role === 'start'
-          ? 'Start Setup（起算站）'
+          ? 'Start (起算)'
           : role === 'end'
-            ? 'End Setup（闭合站）'
-            : `Setup #${blkIdx + 1}（中间站）`;
+            ? 'End (闭合)'
+            : `Setup #${blkIdx + 1}`;
 
-      // Reduce each matched fixed-point target at this setup
+      // Reduce each matched fixed-point target at this setup (Bearing + Distance + optional RL)
       const rayChecks = matchedTargets.map((mt) => {
         const red = G.reduceTargetInBlock(blk, mt.gsiTarget);
         const calcBrgDeg = bearingBetween(stnMatch.fp, mt.fp);
         const calcGridHd = distBetween(stnMatch.fp, mt.fp);
-        // Apply scaleFactor: Grid = Ground * SF => Expected Ground HD = Grid / SF (or obs * SF vs Grid).
-        // Comparing Grid_obs = obsHd * scaleFactor against calcGridHd keeps all distances on HK1980 Grid.
+
+        // Bearing discrepancy: Obs Hz - Calc Grid Bearing
+        const brgDiffSec =
+          Number.isFinite(red.meanHzDeg) && Number.isFinite(calcBrgDeg)
+            ? wrapSigned180(red.meanHzDeg - calcBrgDeg) * 3600
+            : null;
+        const primBrgTolSec = ESPG_STANDARDS.primary.originAngleTolSec(calcGridHd);
+        const secBrgTolSec = ESPG_STANDARDS.secondary.originAngleTolSec(calcGridHd);
+        const primaryBrgPass = brgDiffSec !== null ? Math.abs(brgDiffSec) <= primBrgTolSec + 1e-6 : null;
+        const secondaryBrgPass = brgDiffSec !== null ? Math.abs(brgDiffSec) <= secBrgTolSec + 1e-6 : null;
+
         const obsHdRaw = red.meanHd;
         const obsHdGrid = Number.isFinite(obsHdRaw) ? obsHdRaw * scaleFactor : null;
         const distDiffMm = Number.isFinite(obsHdGrid) && Number.isFinite(calcGridHd) ? (obsHdGrid - calcGridHd) * 1000 : null;
@@ -269,12 +427,12 @@
         const primaryDistPass = distDiffMm !== null ? Math.abs(distDiffMm) <= primDistTolMm + 1e-6 : true;
         const secondaryDistPass = distDiffMm !== null ? Math.abs(distDiffMm) <= secDistTolMm + 1e-6 : true;
 
-        // Vertical height difference check when both RL and trig ΔH are available
+        // Optional 2+1 vertical reference
         const calcDh =
           Number.isFinite(stnMatch.fp.rl) && Number.isFinite(mt.fp.rl) ? mt.fp.rl - stnMatch.fp.rl : null;
         const obsDh = red.meanDh;
         const heightDiffMm = calcDh !== null && Number.isFinite(obsDh) ? (obsDh - calcDh) * 1000 : null;
-        const heightTolMm = ESPG_STANDARDS.primary.originHeightTolMm(1); // ±20 mm
+        const heightTolMm = ESPG_STANDARDS.primary.originHeightTolMm(1);
         const heightPass = heightDiffMm !== null ? Math.abs(heightDiffMm) <= heightTolMm + 1e-6 : null;
 
         return {
@@ -289,6 +447,11 @@
           obsHzDeg: red.meanHzDeg,
           max2CSec: red.max2CSec,
           calcBrgDeg,
+          brgDiffSec,
+          primBrgTolSec,
+          secBrgTolSec,
+          primaryBrgPass,
+          secondaryBrgPass,
           calcHd: calcGridHd,
           obsHdRaw,
           obsHd: obsHdGrid,
@@ -307,7 +470,7 @@
         };
       });
 
-      // Build included angle checks for every pair of matched Fixed Point targets (usually 1 pair: FP1 -> Stn -> FP2)
+      // Included angle checks for every pair of matched Fixed Point targets
       const angleChecks = [];
       for (let i = 0; i < rayChecks.length; i++) {
         for (let j = i + 1; j < rayChecks.length; j++) {
@@ -317,7 +480,6 @@
           const obsAngleDeg = normalizeDeg(r2.obsHzDeg - r1.obsHzDeg);
           const angleDiffSec = wrapSigned180(obsAngleDeg - calcAngleDeg) * 3600;
 
-          // Per-set angle check for diagnosing field spread vs control point shift
           const setCount = Math.min(r1.pairs.length, r2.pairs.length);
           const setChecks = [];
           for (let k = 0; k < setCount; k++) {
@@ -376,8 +538,6 @@
         }
       }
 
-      // Recommend best RO among matched Fixed Points at this setup:
-      // Lower |distDiffMm| + longer ray length = better orientation reliability
       const rankedRays = [...rayChecks].sort((a, b) => {
         const errA = a.distDiffMm !== null ? Math.abs(a.distDiffMm) : 999;
         const errB = b.distDiffMm !== null ? Math.abs(b.distDiffMm) : 999;
@@ -391,6 +551,7 @@
       const primaryDistAllPass = rayChecks.every((r) => r.primaryDistPass);
       const secondaryDistAllPass = rayChecks.every((r) => r.secondaryDistPass);
       const heightAllPass = rayChecks.every((r) => r.heightPass !== false);
+      const heightGate = includeHeightInPass ? heightAllPass : true;
 
       checks.push({
         blockId: blk.id,
@@ -412,8 +573,8 @@
               calcHd: recommendedRo.calcHd
             }
           : null,
-        primaryPass: primaryAngleAllPass && primaryDistAllPass && heightAllPass,
-        secondaryPass: secondaryAngleAllPass && secondaryDistAllPass && heightAllPass,
+        primaryPass: primaryAngleAllPass && primaryDistAllPass && heightGate,
+        secondaryPass: secondaryAngleAllPass && secondaryDistAllPass && heightGate,
         primaryAngleAllPass,
         secondaryAngleAllPass,
         primaryDistAllPass,
@@ -430,11 +591,70 @@
       scaleFactor,
       fixedPointCount: fps.length,
       checks,
-      mappings: Array.from(mappingMap.values()),
+      mappings: mappingGroups.all,
+      mappingGroups,
+      reciprocal,
       overallPrimaryPass,
       overallSecondaryPass,
       achievedGrade: overallPrimaryPass ? 'Primary' : overallSecondaryPass ? 'Secondary' : 'Fail'
     };
+  }
+
+  /**
+   * Optional 2+1 helper: estimate adjusted RL along traverse legs via trig height traversing
+   * (only used when user explicitly enables the optional RL estimation toggle).
+   */
+  function estimateOptionalTrigHeights(bowditchRes, reciprocalRes, fixedPoints = [], aliases = {}) {
+    const rlMap = new Map();
+    if (!bowditchRes || !bowditchRes.valid) return rlMap;
+
+    // Seed known OTSM RLs from fixedPoints
+    for (const pt of bowditchRes.adjustedStations) {
+      const m = matchFixedPointName(pt.name, fixedPoints, aliases);
+      if (m && m.fp && Number.isFinite(m.fp.rl)) {
+        rlMap.set(pt.name, m.fp.rl);
+      }
+    }
+
+    const startName = bowditchRes.adjustedStations[0].name;
+    const endName = bowditchRes.adjustedStations[bowditchRes.adjustedStations.length - 1].name;
+    const startRl = rlMap.get(startName);
+    const endRl = rlMap.get(endName);
+    if (!Number.isFinite(startRl)) return rlMap;
+
+    const recipLegs = (reciprocalRes && reciprocalRes.legs) || [];
+    const legDhs = [];
+    let totalDist = 0;
+
+    for (const leg of bowditchRes.legResults) {
+      const match = recipLegs.find(
+        (r) =>
+          (r.fromGsi === leg.from && r.toGsi === leg.to) ||
+          (r.fromGsi === leg.to && r.toGsi === leg.from)
+      );
+      if (!match || !Number.isFinite(match.meanDh)) return rlMap; // incomplete trig heights
+      const dh = match.fromGsi === leg.from ? match.meanDh : -match.meanDh;
+      legDhs.push({ to: leg.to, dist: leg.distance, dh });
+      totalDist += leg.distance;
+    }
+
+    if (!legDhs.length || totalDist <= 1e-9) return rlMap;
+
+    const sumDh = legDhs.reduce((s, x) => s + x.dh, 0);
+    const misclosureH = Number.isFinite(endRl) ? startRl + sumDh - endRl : 0;
+
+    let curRl = startRl;
+    for (let i = 0; i < legDhs.length; i++) {
+      const item = legDhs[i];
+      const corrH = -misclosureH * (item.dist / totalDist);
+      curRl += item.dh + corrH;
+      if (i === legDhs.length - 1 && Number.isFinite(endRl)) {
+        rlMap.set(item.to, endRl);
+      } else {
+        rlMap.set(item.to, curRl);
+      }
+    }
+    return rlMap;
   }
 
   /**
@@ -449,14 +669,18 @@
     const fBetaAbs = bowditchRes.hasAngularClosure ? Math.abs(bowditchRes.angularMisclosureSec) : 0;
     const fsMm = bowditchRes.linearMisclosure * 1000;
 
-    // Field observation QC across traverse stations (only inspect rows that actually came from GSI/sets)
     const gsiRows = (stationRows || []).filter((r) => r && r.sets && r.sets.length > 0);
-    const minArcsObs = gsiRows.length ? Math.min(...gsiRows.map((r) => r.flFrSetCount ?? r.sets.filter((s) => s.mode === 'FL+FR').length)) : null;
+    const minArcsObs = gsiRows.length
+      ? Math.min(...gsiRows.map((r) => r.flFrSetCount ?? r.sets.filter((s) => s.mode === 'FL+FR').length))
+      : null;
     const spreads = gsiRows.map((r) => r.setSpreadSec).filter((v) => Number.isFinite(v));
     const maxAngleSpreadSec = spreads.length ? Math.max(...spreads) : null;
     const hdSpreads = gsiRows.map((r) => r.maxHdSpreadMm).filter((v) => Number.isFinite(v));
     const maxHdSpreadMm = hdSpreads.length ? Math.max(...hdSpreads) : null;
-    const recipDiffs = (stationRows || []).map((r) => r.recipDiffMm).filter((v) => Number.isFinite(v)).map((v) => Math.abs(v));
+    const recipDiffs = (stationRows || [])
+      .map((r) => r.recipDiffMm)
+      .filter((v) => Number.isFinite(v))
+      .map((v) => Math.abs(v));
     const maxRecipDiffMm = recipDiffs.length ? Math.max(...recipDiffs) : null;
 
     const hasOriginCheck = Boolean(originCheckRes && originCheckRes.valid && originCheckRes.checks.length > 0);
@@ -541,7 +765,10 @@
     ESPG_STANDARDS,
     parseFixedPointsText,
     matchFixedPointName,
+    buildPointMappings,
+    evaluateReciprocalChecks,
     evaluateOriginChecks,
+    estimateOptionalTrigHeights,
     evaluateTraverseEspg
   };
 })(typeof window !== 'undefined' ? window : globalThis);

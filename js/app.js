@@ -386,31 +386,104 @@
     syncControlInputsFromRows(built.knownCoords);
   }
 
-  /* ==================== STEP 2: Fixed Point Origin Check ==================== */
+  /* ==================== STEP 2: Fixed Point Origin Check & Reciprocal QC ==================== */
+  function renderPointMappingSidebar(mappingGroups) {
+    const mapBox = $('fpMappingBox');
+    if (!gsiParsed || !gsiParsed.valid || !mappingGroups || !mappingGroups.all.length) {
+      mapBox.innerHTML =
+        '<div class="notice info" style="margin-top:6px;">导入 GSI 与固定点后自动区分 OTSM（旧控制点）与 NTSM（新测站）。</div>';
+      return;
+    }
+
+    const fpOptions = (sel) =>
+      `<option value="">— NTSM —</option>` +
+      fixedPoints
+        .map((p) => `<option value="${esc(p.name)}"${p.name === sel ? ' selected' : ''}>${esc(p.name)}</option>`)
+        .join('');
+
+    const buildRows = (list) => {
+      if (!list.length) {
+        return '<div style="font-size:11px; color:var(--text-muted); padding:4px 2px;">暂无点位</div>';
+      }
+      return list
+        .map((m) => {
+          const tag =
+            m.matchType === 'suffix'
+              ? '<span class="tag tag-amber" title="自动后缀匹配">后缀</span>'
+              : m.matchType === 'manual'
+                ? '<span class="tag tag-blue" title="手动绑定">手动</span>'
+                : m.matchType === 'exact'
+                  ? '<span class="tag tag-green" title="精确匹配">精确</span>'
+                  : '<span class="tag tag-blue" title="新建导线点">新点</span>';
+          return `
+            <div class="mapping-row-item">
+              <span class="gsi-pt" title="${esc(m.gsiName)}">${esc(m.gsiName)}</span>
+              <span style="color:var(--text-muted); text-align:center;">→</span>
+              <select class="table-select" data-fp-alias="${esc(m.gsiName)}">
+                ${fpOptions(m.fpName)}
+              </select>
+              ${tag}
+            </div>
+          `;
+        })
+        .join('');
+    };
+
+    mapBox.innerHTML = `
+      <div class="mapping-group-box otsm">
+        <div class="mapping-group-head">
+          <span style="color:var(--success);">Fixed Point (OTSM)</span>
+          <span class="tag tag-green">${mappingGroups.otsm.length} 点</span>
+        </div>
+        <div class="mapping-col-list">${buildRows(mappingGroups.otsm)}</div>
+      </div>
+      <div class="mapping-group-box ntsm">
+        <div class="mapping-group-head">
+          <span style="color:var(--accent);">新测站 (NTSM)</span>
+          <span class="tag tag-blue">${mappingGroups.ntsm.length} 点</span>
+        </div>
+        <div class="mapping-col-list">${buildRows(mappingGroups.ntsm)}</div>
+      </div>
+    `;
+  }
+
   function runOriginCheck(silent = false) {
     fixedPoints = E.parseFixedPointsText($('fixedPointsArea').value);
     const sfRaw = numVal('originScaleFactor');
     const scaleFactor = Number.isFinite(sfRaw) && sfRaw > 0 ? sfRaw : 1.0;
 
-    if (!fixedPoints.length) {
+    if (!gsiParsed || !gsiParsed.valid) {
       originCheckRes = null;
-      $('fpMappingBox').innerHTML = '';
-      $('originCheckResultBox').innerHTML =
-        '<div class="notice info">尚未输入 Fixed Point 坐标表。可在上方粘贴 <code>P E N RL</code> 列表后点击「执行固定点检核」。</div>';
-      if (lastResult) renderEspgCompliancePanel();
+      renderPointMappingSidebar(null);
+      $('originCheckResultBox').innerHTML = fixedPoints.length
+        ? `<div class="notice warn">已识别 ${fixedPoints.length} 个固定点，请先在 STEP 1 导入 Leica GSI 数据后再执行检核。</div>`
+        : '<div class="notice info">导入 GSI 并粘贴固定点坐标后，自动检验 Start/End Setup 的<b>夹角误差、方位角误差、平距误差</b>及<b>相邻测站往返平距差</b>。</div>';
       return;
     }
 
-    if (!gsiParsed || !gsiParsed.valid) {
-      originCheckRes = null;
-      $('fpMappingBox').innerHTML = '';
-      $('originCheckResultBox').innerHTML = `<div class="notice warn">已识别 ${fixedPoints.length} 个固定点，请先在 STEP 1 导入 Leica GSI 数据后再执行检核。</div>`;
+    const mappingGroups = E.buildPointMappings(gsiParsed, fixedPoints, fpAliases);
+    renderPointMappingSidebar(mappingGroups);
+
+    if (!fixedPoints.length) {
+      const reciprocal = E.evaluateReciprocalChecks(gsiParsed, [], { aliases: fpAliases, scaleFactor });
+      originCheckRes = {
+        valid: false,
+        noFixedPoints: true,
+        checks: [],
+        mappings: mappingGroups.all,
+        mappingGroups,
+        reciprocal,
+        scaleFactor
+      };
+      renderOriginCheckResults();
+      if (lastResult) renderEspgCompliancePanel();
       return;
     }
 
     originCheckRes = E.evaluateOriginChecks(gsiParsed, fixedPoints, {
       aliases: fpAliases,
-      scaleFactor
+      scaleFactor,
+      includeHeightInPass: false // HK 2+1 convention: 2D plane control does not fail on trig height
     });
 
     renderOriginCheckResults();
@@ -428,60 +501,86 @@
 
     if (!silent) {
       const cnt = originCheckRes.valid ? originCheckRes.checks.length : 0;
-      showToast(cnt ? `已完成 ${cnt} 个固定点测站 Origin Check` : '未检测到可检核的首尾固定点测站');
+      const rCnt = originCheckRes.reciprocal ? originCheckRes.reciprocal.legs.length : 0;
+      showToast(cnt ? `已完成 ${cnt} 站固定点检核 & ${rCnt} 条往返边检核` : `已完成 ${rCnt} 条往返边检核（未检测到固定点夹角站）`);
     }
   }
 
-  function renderOriginCheckResults() {
-    const mapBox = $('fpMappingBox');
-    const outBox = $('originCheckResultBox');
+  function buildReciprocalTableHtml(reciprocal, showHeight) {
+    if (!reciprocal || !reciprocal.valid || !reciprocal.legs.length) return '';
+    const rowsHtml = reciprocal.legs
+      .map((l) => {
+        const dSign = l.hdDiffMm !== null && l.hdDiffMm >= 0 ? '+' : '';
+        const bSign = l.brgDiffSec !== null && l.brgDiffSec >= 0 ? '+' : '';
+        const hSign = l.dhClosureMm !== null && l.dhClosureMm >= 0 ? '+' : '';
+        const fromBadge = `<span class="tag ${l.fromMark === 'OTSM' ? 'tag-green' : 'tag-blue'}" style="font-size:9.5px;">${l.fromMark}</span>`;
+        const toBadge = `<span class="tag ${l.toMark === 'OTSM' ? 'tag-green' : 'tag-blue'}" style="font-size:9.5px;">${l.toMark}</span>`;
+        return `
+          <tr>
+            <td class="mono"><b>${esc(l.fromLabel)}</b> ${fromBadge} ↔ <b>${esc(l.toLabel)}</b> ${toBadge}</td>
+            <td class="mono" style="color:var(--text-muted);">站#${l.fromSetupNo} ↔ 站#${l.toSetupNo}</td>
+            <td class="mono">${Number.isFinite(l.fwdHd) ? l.fwdHd.toFixed(4) : '—'}</td>
+            <td class="mono">${Number.isFinite(l.bwdHd) ? l.bwdHd.toFixed(4) : '—'}</td>
+            <td class="mono"><b>${Number.isFinite(l.meanHd) ? l.meanHd.toFixed(4) : '—'}</b></td>
+            <td class="mono" style="font-weight:800; color:${l.hdPass ? 'var(--success)' : 'var(--danger)'};">
+              ${l.hdDiffMm !== null ? `${dSign}${l.hdDiffMm.toFixed(1)} mm` : '—'}
+            </td>
+            <td class="mono">${passTag(l.hdPass)} <span style="font-size:10.5px; color:var(--text-muted);">≤10mm</span></td>
+            <td class="mono">${l.brgDiffSec !== null ? `${bSign}${l.brgDiffSec.toFixed(1)}″` : '—'}</td>
+            ${showHeight ? `<td class="mono">${l.dhClosureMm !== null ? `${hSign}${l.dhClosureMm.toFixed(1)} mm` : '—'}</td>` : ''}
+          </tr>
+        `;
+      })
+      .join('');
 
-    if (!originCheckRes || !originCheckRes.valid) {
-      mapBox.innerHTML = '';
-      outBox.innerHTML = `<div class="notice warn">${esc(originCheckRes ? originCheckRes.error : '请先输入固定点列表')}</div>`;
+    return `
+      <div class="sub-section-title">
+        <span>3) 相邻测站往返观测互差检核（Reciprocal Leg Check · ESPG §3.5.1b）</span>
+        <span style="font-size:11px; color:var(--text-muted); font-weight:500;">仅作外业 QC 检核（Primary/Secondary 均 ≤10 mm）；往返平均平距进入平面平差</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>互测测站边 (去测 ↔ 返测)</th>
+              <th>测站对</th>
+              <th>去测平距 (m)</th>
+              <th>返测平距 (m)</th>
+              <th>平均平距 (m)</th>
+              <th>往返平距差 ΔHD</th>
+              <th>ESPG 判定</th>
+              <th>往返方位角差</th>
+              ${showHeight ? '<th>三角高差闭差 (2+1参考)</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function renderOriginCheckResults() {
+    const outBox = $('originCheckResultBox');
+    const showHeight = Boolean($('optShowHeightCheck') && $('optShowHeightCheck').checked);
+
+    if (!originCheckRes) {
+      outBox.innerHTML = '<div class="notice info">请先导入 GSI 与固定点坐标表。</div>';
       return;
     }
 
-    // Render mapping bar so user can see suffix matches like N105 -> C7N105 and override if desired
-    const matchedOrStation = originCheckRes.mappings.filter(
-      (m) => m.matchType !== 'none' || gsiParsed.stationBlocks.some((b) => b.station === m.gsiName)
-    );
-    if (matchedOrStation.length) {
-      const fpOptions = (sel) =>
-        `<option value="">— 不绑定 —</option>` +
-        fixedPoints
-          .map((p) => `<option value="${esc(p.name)}"${p.name === sel ? ' selected' : ''}>${esc(p.name)}</option>`)
-          .join('');
-      const chips = matchedOrStation
-        .map((m) => {
-          const tag =
-            m.matchType === 'suffix'
-              ? '<span class="tag tag-amber">后缀匹配</span>'
-              : m.matchType === 'manual'
-                ? '<span class="tag tag-blue">手动</span>'
-                : m.matchType === 'exact'
-                  ? '<span class="tag tag-green">精确</span>'
-                  : '';
-          return `
-            <span class="mapping-chip">
-              <span>${esc(m.gsiName)}</span>
-              <span style="color:var(--text-muted);">→</span>
-              <select class="table-select" data-fp-alias="${esc(m.gsiName)}" style="padding:2px 5px; font-size:11px;">
-                ${fpOptions(m.fpName)}
-              </select>
-              ${tag}
-            </span>
-          `;
-        })
-        .join('');
-      mapBox.innerHTML = `<div class="mapping-bar"><b>点名映射（GSI → Fixed Point）：</b>${chips}</div>`;
-    } else {
-      mapBox.innerHTML = '';
+    const recipHtml = buildReciprocalTableHtml(originCheckRes.reciprocal, showHeight);
+
+    if (!originCheckRes.valid) {
+      const msg = originCheckRes.noFixedPoints
+        ? '尚未输入 Fixed Point 坐标表（粘贴 <code>P E N [RL]</code> 后可进行起闭固定点检核）。下方已先行列出相邻测站往返平距互差：'
+        : esc(originCheckRes.error || '请先输入固定点列表');
+      outBox.innerHTML = `<div class="notice ${originCheckRes.noFixedPoints ? 'info' : 'warn'}">${msg}</div>${recipHtml}`;
+      return;
     }
 
     if (!originCheckRes.checks.length) {
       outBox.innerHTML =
-        '<div class="notice warn">未在 GSI 中找到「设站点 + 至少 2 个观测目标」均匹配 Fixed Point 的测站，请检查上方点名映射是否正确绑定。</div>';
+        `<div class="notice warn">未在 GSI 中找到「设站点 + 至少 2 个观测目标」均匹配 Fixed Point 的测站，请在左侧「点名映射」栏核对 OTSM 绑定。</div>${recipHtml}`;
       return;
     }
 
@@ -493,15 +592,15 @@
       <div class="espg-summary-bar">
         <div class="espg-grade-card ${primPass ? 'pass' : 'fail'}">
           <div>
-            <div class="espg-grade-title">ESPG Primary Traverse（主导线 Origin Check）</div>
-            <div class="espg-grade-desc">夹角 ±5″ · 平距 ±(10mm + 33ppm) · 高差 ±20mm</div>
+            <div class="espg-grade-title">ESPG Primary Traverse（主导线 2D Origin Check）</div>
+            <div class="espg-grade-desc">夹角 ±5″ · 平距 ±(10mm + 33ppm)（2+1 平面判定）</div>
           </div>
           ${passTag(primPass, '符合 Primary', '超出 Primary')}
         </div>
         <div class="espg-grade-card ${secPass ? 'pass' : 'fail'}">
           <div>
-            <div class="espg-grade-title">ESPG Secondary Traverse（次导线 Origin Check）</div>
-            <div class="espg-grade-desc">夹角 ±60″ (&lt;100m) / ±30″ (&gt;100m) · 平距 ±(15mm + 100ppm) · 高差 ±20mm</div>
+            <div class="espg-grade-title">ESPG Secondary Traverse（次导线 2D Origin Check）</div>
+            <div class="espg-grade-desc">夹角 ±60″ (&lt;100m) / ±30″ (&gt;100m) · 平距 ±(15mm + 100ppm)</div>
           </div>
           ${passTag(secPass, '符合 Secondary', '超出 Secondary')}
         </div>
@@ -543,17 +642,25 @@
       }
     }
 
-    // Table 2: Distance & Height (RL) Check per ray
+    // Table 2: Bearing Discrepancy + Distance Check (+ optional 2+1 Height reference) per fixed-point ray
     const rayRows = [];
     for (const chk of originCheckRes.checks) {
       for (const r of chk.rayChecks) {
         const isRec = chk.recommendedRo && chk.recommendedRo.fpName === r.fpName;
+        const bSign = r.brgDiffSec !== null && r.brgDiffSec >= 0 ? '+' : '';
         const dSign = r.distDiffMm !== null && r.distDiffMm >= 0 ? '+' : '';
         const hSign = r.heightDiffMm !== null && r.heightDiffMm >= 0 ? '+' : '';
         const relTxt = Number.isFinite(r.distRelDenom) ? `1:${Math.round(r.distRelDenom).toLocaleString()}` : '1:∞';
+        const brgColor = r.primaryBrgPass ? 'var(--success)' : r.secondaryBrgPass ? 'var(--amber)' : 'var(--danger)';
         rayRows.push(`
           <tr>
             <td class="mono"><b>${esc(chk.fpStation)} → ${esc(r.fpName)}</b> ${isRec ? '<span class="tag tag-green">推荐 RO</span>' : ''}</td>
+            <td class="mono">${B.formatDMS(r.calcBrgDeg, 1)}</td>
+            <td class="mono">${B.formatDMS(r.obsHzDeg, 1)}</td>
+            <td class="mono" style="font-weight:800; color:${brgColor};">
+              ${r.brgDiffSec !== null ? `${bSign}${r.brgDiffSec.toFixed(1)}″` : '—'}
+              <div style="font-size:10px; font-weight:500; color:var(--text-muted);">P:${r.primaryBrgPass ? 'OK' : '超±' + r.primBrgTolSec + '″'} / S:${r.secondaryBrgPass ? 'OK' : '超±' + r.secBrgTolSec + '″'}</div>
+            </td>
             <td class="mono">${r.calcHd.toFixed(4)}</td>
             <td class="mono">${Number.isFinite(r.obsHd) ? r.obsHd.toFixed(4) : '—'}</td>
             <td class="mono" style="font-weight:700;">
@@ -562,10 +669,11 @@
             </td>
             <td class="mono">${passTag(r.primaryDistPass)} <span style="font-size:10.5px; color:var(--text-muted);">±${r.primDistTolMm.toFixed(1)}mm</span></td>
             <td class="mono">${passTag(r.secondaryDistPass)} <span style="font-size:10.5px; color:var(--text-muted);">±${r.secDistTolMm.toFixed(1)}mm</span></td>
-            <td class="mono">
-              ${r.heightDiffMm !== null ? `${hSign}${r.heightDiffMm.toFixed(1)} mm` : '—'}
-              ${r.heightPass !== null ? ` ${passTag(r.heightPass, 'OK', '超限')}` : ''}
-            </td>
+            ${
+              showHeight
+                ? `<td class="mono">${r.heightDiffMm !== null ? `${hSign}${r.heightDiffMm.toFixed(1)} mm` : '—'}${r.heightPass !== null ? ` ${passTag(r.heightPass, 'OK', '超限')}` : ''}</td>`
+                : ''
+            }
           </tr>
         `);
       }
@@ -597,25 +705,30 @@
       </div>
 
       <div class="sub-section-title">
-        <span>2) 固定点边长与高差检核（Distance &amp; RL Check · ESPG §3.5.1 / §3.5.2）</span>
-        <span style="font-size:11px; color:var(--text-muted); font-weight:500;">高差限差按 Height Traversing ±20 mm</span>
+        <span>2) 固定点方位角差与边长检核（Bearing &amp; Distance Check · ESPG §3.5.1）</span>
+        <span style="font-size:11px; color:var(--text-muted); font-weight:500;">方位角差 = 观测方位角 (Obs Hz) − 计算方位角 (Calc Brg)</span>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>检核边 (设站 → 固定点)</th>
+              <th>计算方位角 (Calc)</th>
+              <th>观测方位角 (Obs)</th>
+              <th>方位角差 (Obs−Calc)</th>
               <th>计算平距 (m)</th>
               <th>观测平距 (m)</th>
               <th>平距误差</th>
-              <th>Primary 限差</th>
-              <th>Secondary 限差</th>
-              <th>高差误差 ΔH−ΔRL (±20mm)</th>
+              <th>Primary 平距</th>
+              <th>Secondary 平距</th>
+              ${showHeight ? '<th>高差参考 ΔH−ΔRL</th>' : ''}
             </tr>
           </thead>
           <tbody>${rayRows.join('')}</tbody>
         </table>
       </div>
+
+      ${recipHtml}
     `;
   }
 
@@ -952,6 +1065,114 @@
     `;
   }
 
+  function getFinalAdjustedDataset(res) {
+    if (!res || !res.valid) return null;
+    const useTrigRl = Boolean($('optTrigRlEstimate') && $('optTrigRlEstimate').checked);
+    const estRlMap = useTrigRl
+      ? E.estimateOptionalTrigHeights(res, originCheckRes ? originCheckRes.reciprocal : null, fixedPoints, fpAliases)
+      : new Map();
+
+    const stations = res.adjustedStations.map((pt, idx) => {
+      const m = fixedPoints.length ? E.matchFixedPointName(pt.name, fixedPoints, fpAliases) : null;
+      const isControl = Boolean(m && m.fp) || pt.role === 'start' || pt.role === 'end' || pt.role === 'close-start';
+      const mark = isControl ? 'OTSM' : 'NTSM';
+      const displayName = m && m.fp ? m.fp.name : pt.name;
+      let rl = null;
+      if (m && m.fp && Number.isFinite(m.fp.rl)) {
+        rl = m.fp.rl;
+      } else if (useTrigRl && estRlMap.has(pt.name)) {
+        rl = estRlMap.get(pt.name);
+      }
+      return {
+        index: idx,
+        rawName: pt.name,
+        name: displayName,
+        e: pt.e,
+        n: pt.n,
+        rl,
+        rlIsEstimated: mark === 'NTSM' && rl !== null,
+        mark,
+        role: pt.role
+      };
+    });
+
+    const legs = res.legResults.map((leg) => ({
+      from: leg.from,
+      to: leg.to,
+      bearingDeg: leg.adjBearingFinal,
+      bearingPacked: B.formatPackedDMS(leg.adjBearingFinal, 0, true),
+      bearingDms: B.formatDMS(leg.adjBearingFinal, 1, true),
+      distance: leg.adjDistFinal
+    }));
+
+    return { stations, legs, showRlCol: useTrigRl };
+  }
+
+  function renderFinalAdjustedSheet(res) {
+    const headRow = $('finalSheetHeadRow');
+    const tbody = $('finalSheetBody');
+    const dec = coordDec();
+    const ds = getFinalAdjustedDataset(res);
+
+    if (!ds) {
+      headRow.innerHTML = '<th>Station</th><th>Bearing (DD.MMSS)</th><th>Distance (m)</th><th>adj. Northing</th><th>adj. Easting</th><th>Mark</th>';
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:14px;">点击「执行 Bowditch 平差」生成最终成果表</td></tr>';
+      return;
+    }
+
+    const showRl = ds.showRlCol;
+    headRow.innerHTML = `
+      <th>Station</th>
+      <th>Bearing (DD.MMSS)</th>
+      <th>Distance (m)</th>
+      <th>adj. Northing</th>
+      <th>adj. Easting</th>
+      ${showRl ? '<th>adj. RL (参考)</th>' : ''}
+      <th>Mark</th>
+    `;
+
+    const html = [];
+    for (let i = 0; i < ds.stations.length; i++) {
+      const st = ds.stations[i];
+      const markTag =
+        st.mark === 'OTSM'
+          ? '<span class="tag tag-green">OTSM</span>'
+          : '<span class="tag tag-blue">NTSM</span>';
+      const rlCell = showRl
+        ? `<td class="mono">${Number.isFinite(st.rl) ? st.rl.toFixed(dec) : '—'}${st.rlIsEstimated ? ' <span style="font-size:10px; color:var(--text-muted);">(估)</span>' : ''}</td>`
+        : '';
+
+      html.push(`
+        <tr class="stagger-stn">
+          <td class="mono">${esc(st.name)}</td>
+          <td class="mono"></td>
+          <td class="mono"></td>
+          <td class="mono">${st.n.toFixed(dec)}</td>
+          <td class="mono">${st.e.toFixed(dec)}</td>
+          ${rlCell}
+          <td class="mono">${markTag}</td>
+        </tr>
+      `);
+
+      if (i < ds.legs.length) {
+        const leg = ds.legs[i];
+        html.push(`
+          <tr class="stagger-leg">
+            <td class="mono"></td>
+            <td class="mono" title="${esc(leg.bearingDms)}">${esc(leg.bearingPacked)}</td>
+            <td class="mono">${leg.distance.toFixed(3)}</td>
+            <td class="mono"></td>
+            <td class="mono"></td>
+            ${showRl ? '<td class="mono"></td>' : ''}
+            <td class="mono"></td>
+          </tr>
+        `);
+      }
+    }
+
+    tbody.innerHTML = html.join('');
+  }
+
   function renderResults(res) {
     const dec = coordDec();
     if (!res) {
@@ -960,6 +1181,7 @@
         $(id).className = 'kpi-v';
       });
       $('espgComplianceBox').innerHTML = '';
+      renderFinalAdjustedSheet(null);
       $('resultTableBody').innerHTML = '<tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:14px;">请完善测站与控制点参数后计算</td></tr>';
       D.drawTraverse($('traverseCanvas'), null);
       return;
@@ -1010,8 +1232,9 @@
         : '✕ 存在超出 ESPG Secondary 项';
 
     renderEspgCompliancePanel();
+    renderFinalAdjustedSheet(res);
 
-    // Adjustment Table
+    // Adjustment Detail Table
     const rowsHtml = [
       `<tr style="background:var(--surface-alt);">
         <td class="mono"><b>${esc(res.adjustedStations[0].name)}</b> <span class="tag tag-amber">起算</span></td>
@@ -1043,60 +1266,173 @@
 
   /* ==================== Exports ==================== */
   function exportOriginCheckCSV() {
-    if (!originCheckRes || !originCheckRes.valid || !originCheckRes.checks.length) {
-      return showToast('暂无可导出的 Fixed Point 检核结果');
+    const hasOrigin = Boolean(originCheckRes && originCheckRes.valid && originCheckRes.checks.length);
+    const hasRecip = Boolean(originCheckRes && originCheckRes.reciprocal && originCheckRes.reciprocal.legs.length);
+    if (!hasOrigin && !hasRecip) {
+      return showToast('暂无可导出的固定点或往返检核结果');
     }
     const lines = [
-      '=== HK ESPG (2025) Chapter 3 §3.5 Origin Check Summary ===',
-      `Overall_Primary_Status,${originCheckRes.overallPrimaryPass ? 'PASS' : 'FAIL'}`,
-      `Overall_Secondary_Status,${originCheckRes.overallSecondaryPass ? 'PASS' : 'FAIL'}`,
-      `Scale_Factor,${originCheckRes.scaleFactor.toFixed(6)}`,
-      '',
-      '--- Included Horizontal Angle Check ---',
-      ['Role', 'Station_FP', 'From_FP', 'To_FP', 'Calc_Angle', 'Obs_Angle', 'Diff(sec)', 'Max_2C(sec)', 'Primary_Tol(sec)', 'Primary_Status', 'Secondary_Tol(sec)', 'Secondary_Status'].join(',')
+      '=== HK ESPG (2025) Chapter 3 §3.5 Origin Check & Reciprocal Leg QC ===',
+      `Scale_Factor,${(originCheckRes.scaleFactor || 1).toFixed(6)}`
     ];
 
-    for (const chk of originCheckRes.checks) {
-      for (const a of chk.angleChecks) {
+    if (hasOrigin) {
+      lines.push(
+        `Overall_Primary_Status,${originCheckRes.overallPrimaryPass ? 'PASS' : 'FAIL'}`,
+        `Overall_Secondary_Status,${originCheckRes.overallSecondaryPass ? 'PASS' : 'FAIL'}`,
+        '',
+        '--- 1) Included Horizontal Angle Check ---',
+        ['Role', 'Station_FP', 'From_FP', 'To_FP', 'Calc_Angle', 'Obs_Angle', 'Diff(sec)', 'Max_2C(sec)', 'Primary_Tol(sec)', 'Primary_Status', 'Secondary_Tol(sec)', 'Secondary_Status'].join(',')
+      );
+
+      for (const chk of originCheckRes.checks) {
+        for (const a of chk.angleChecks) {
+          lines.push([
+            chk.role,
+            chk.fpStation,
+            a.fromFp,
+            a.toFp,
+            B.formatDMS(a.calcAngleDeg, 1),
+            B.formatDMS(a.obsAngleDeg, 1),
+            a.angleDiffSec.toFixed(1),
+            a.max2CSec.toFixed(1),
+            a.primAngleTolSec,
+            a.primaryAnglePass ? 'PASS' : 'FAIL',
+            a.secAngleTolSec,
+            a.secondaryAnglePass ? 'PASS' : 'FAIL'
+          ].join(','));
+        }
+      }
+
+      lines.push('', '--- 2) Fixed Point Bearing & Distance Check ---');
+      lines.push(['Station_FP', 'Target_FP', 'Calc_Bearing', 'Obs_Bearing', 'Diff_Brg(sec)', 'Calc_HD(m)', 'Obs_HD(m)', 'Diff_HD(mm)', 'Primary_HD_Tol(mm)', 'Primary_HD', 'Secondary_HD_Tol(mm)', 'Secondary_HD', 'Ref_Diff_RL(mm)'].join(','));
+      for (const chk of originCheckRes.checks) {
+        for (const r of chk.rayChecks) {
+          lines.push([
+            chk.fpStation,
+            r.fpName,
+            B.formatDMS(r.calcBrgDeg, 1),
+            B.formatDMS(r.obsHzDeg, 1),
+            r.brgDiffSec !== null ? r.brgDiffSec.toFixed(1) : '',
+            r.calcHd.toFixed(4),
+            Number.isFinite(r.obsHd) ? r.obsHd.toFixed(4) : '',
+            r.distDiffMm !== null ? r.distDiffMm.toFixed(1) : '',
+            r.primDistTolMm.toFixed(1),
+            r.primaryDistPass ? 'PASS' : 'FAIL',
+            r.secDistTolMm.toFixed(1),
+            r.secondaryDistPass ? 'PASS' : 'FAIL',
+            r.heightDiffMm !== null ? r.heightDiffMm.toFixed(1) : ''
+          ].join(','));
+        }
+      }
+    }
+
+    if (hasRecip) {
+      lines.push('', '--- 3) Reciprocal Leg Check (ESPG §3.5.1b, QC Only) ---');
+      lines.push(['From_Stn', 'To_Stn', 'Setup_Pair', 'Fwd_HD(m)', 'Bwd_HD(m)', 'Mean_HD(m)', 'Diff_HD(mm)', 'ESPG_10mm_Status', 'Recip_Brg_Diff(sec)', 'Ref_Trig_dH_Closure(mm)'].join(','));
+      for (const l of originCheckRes.reciprocal.legs) {
         lines.push([
-          chk.role,
-          chk.fpStation,
-          a.fromFp,
-          a.toFp,
-          B.formatDMS(a.calcAngleDeg, 1),
-          B.formatDMS(a.obsAngleDeg, 1),
-          a.angleDiffSec.toFixed(1),
-          a.max2CSec.toFixed(1),
-          a.primAngleTolSec,
-          a.primaryAnglePass ? 'PASS' : 'FAIL',
-          a.secAngleTolSec,
-          a.secondaryAnglePass ? 'PASS' : 'FAIL'
+          l.fromLabel,
+          l.toLabel,
+          `#${l.fromSetupNo}<->#${l.toSetupNo}`,
+          Number.isFinite(l.fwdHd) ? l.fwdHd.toFixed(4) : '',
+          Number.isFinite(l.bwdHd) ? l.bwdHd.toFixed(4) : '',
+          Number.isFinite(l.meanHd) ? l.meanHd.toFixed(4) : '',
+          l.hdDiffMm !== null ? l.hdDiffMm.toFixed(1) : '',
+          l.hdPass ? 'PASS' : 'FAIL',
+          l.brgDiffSec !== null ? l.brgDiffSec.toFixed(1) : '',
+          l.dhClosureMm !== null ? l.dhClosureMm.toFixed(1) : ''
         ].join(','));
       }
     }
 
-    lines.push('', '--- Distance & RL Check ---');
-    lines.push(['Station_FP', 'Target_FP', 'Calc_HD(m)', 'Obs_HD(m)', 'Diff_HD(mm)', 'Primary_Tol(mm)', 'Primary_Status', 'Secondary_Tol(mm)', 'Secondary_Status', 'Diff_RL(mm)', 'RL_Status'].join(','));
-    for (const chk of originCheckRes.checks) {
-      for (const r of chk.rayChecks) {
-        lines.push([
-          chk.fpStation,
-          r.fpName,
-          r.calcHd.toFixed(4),
-          Number.isFinite(r.obsHd) ? r.obsHd.toFixed(4) : '',
-          r.distDiffMm !== null ? r.distDiffMm.toFixed(1) : '',
-          r.primDistTolMm.toFixed(1),
-          r.primaryDistPass ? 'PASS' : 'FAIL',
-          r.secDistTolMm.toFixed(1),
-          r.secondaryDistPass ? 'PASS' : 'FAIL',
-          r.heightDiffMm !== null ? r.heightDiffMm.toFixed(1) : '',
-          r.heightPass === null ? 'N.A.' : r.heightPass ? 'PASS' : 'FAIL'
-        ].join(','));
+    triggerDownload('\uFEFF' + lines.join('\r\n'), `origin_reciprocal_check_espg_${new Date().toISOString().slice(0, 10)}.csv`);
+    showToast('已导出 ESPG 固定点与往返检核报告 CSV');
+  }
+
+  function exportFinalSheetCSV() {
+    if (!lastResult) return showToast('请先执行 Bowditch 平差');
+    const dec = coordDec();
+    const ds = getFinalAdjustedDataset(lastResult);
+    const showRl = ds.showRlCol;
+    const header = showRl
+      ? ['Station', 'Bearing', 'Distance', 'adj.Northing', 'adj.Easting', 'adj.RL', 'Mark']
+      : ['Station', 'Bearing', 'Distance', 'adj.Northing', 'adj.Easting', 'Mark'];
+    const lines = [header.join(',')];
+
+    for (let i = 0; i < ds.stations.length; i++) {
+      const st = ds.stations[i];
+      const stRow = showRl
+        ? [st.name, '', '', st.n.toFixed(dec), st.e.toFixed(dec), Number.isFinite(st.rl) ? st.rl.toFixed(dec) : '', st.mark]
+        : [st.name, '', '', st.n.toFixed(dec), st.e.toFixed(dec), st.mark];
+      lines.push(stRow.join(','));
+
+      if (i < ds.legs.length) {
+        const leg = ds.legs[i];
+        const legRow = showRl
+          ? ['', leg.bearingPacked, leg.distance.toFixed(3), '', '', '', '']
+          : ['', leg.bearingPacked, leg.distance.toFixed(3), '', '', ''];
+        lines.push(legRow.join(','));
       }
     }
 
-    triggerDownload('\uFEFF' + lines.join('\r\n'), `origin_check_espg_${new Date().toISOString().slice(0, 10)}.csv`);
-    showToast('已导出 ESPG Origin Check 报告 CSV');
+    triggerDownload('\uFEFF' + lines.join('\r\n'), `final_adjusted_traverse_${new Date().toISOString().slice(0, 10)}.csv`);
+    showToast('已导出香港标准交错式最终成果表 CSV');
+  }
+
+  function exportCustomCoords() {
+    if (!lastResult) return showToast('请先执行 Bowditch 平差');
+    const dec = coordDec();
+    const ds = getFinalAdjustedDataset(lastResult);
+    const order = $('exportCoordOrder').value; // P_E_N | P_N_E | P_E_N_RL | P_N_E_RL
+    const delimMode = $('exportCoordDelim').value; // csv | tab | space
+    const scope = $('exportCoordScope').value; // all | ntsm
+    const includeHeader = $('exportIncludeHeader').checked;
+    const includeMark = $('exportIncludeMark').checked;
+
+    const delim = delimMode === 'tab' ? '\t' : delimMode === 'space' ? ' ' : ',';
+    const ext = delimMode === 'csv' ? 'csv' : 'txt';
+    const mime = delimMode === 'csv' ? 'text/csv;charset=utf-8;' : 'text/plain;charset=utf-8;';
+
+    // Deduplicate stations (e.g. closed loop returning to start station)
+    const seen = new Set();
+    let pts = ds.stations.filter((st) => {
+      if (seen.has(st.name)) return false;
+      seen.add(st.name);
+      return true;
+    });
+    if (scope === 'ntsm') {
+      pts = pts.filter((st) => st.mark === 'NTSM');
+    }
+    if (!pts.length) return showToast('当前筛选范围内没有可导出的站点');
+
+    const colMap = {
+      P_E_N: ['P', 'E', 'N'],
+      P_N_E: ['P', 'N', 'E'],
+      P_E_N_RL: ['P', 'E', 'N', 'RL'],
+      P_N_E_RL: ['P', 'N', 'E', 'RL']
+    };
+    const cols = [...(colMap[order] || ['P', 'E', 'N'])];
+    if (includeMark) cols.push('Mark');
+
+    const lines = [];
+    if (includeHeader) lines.push(cols.join(delim));
+
+    for (const st of pts) {
+      const vals = cols.map((c) => {
+        if (c === 'P') return st.name;
+        if (c === 'E') return st.e.toFixed(dec);
+        if (c === 'N') return st.n.toFixed(dec);
+        if (c === 'RL') return Number.isFinite(st.rl) ? st.rl.toFixed(dec) : '';
+        if (c === 'Mark') return st.mark;
+        return '';
+      });
+      lines.push(vals.join(delim));
+    }
+
+    const fmtTag = order.toLowerCase();
+    triggerDownload('\uFEFF' + lines.join('\r\n'), `traverse_coords_${fmtTag}_${new Date().toISOString().slice(0, 10)}.${ext}`, mime);
+    showToast(`已导出 ${order.replace(/_/g, ' ')}（${pts.length} 点 · .${ext.toUpperCase()}）`);
   }
 
   function exportBowditchCSV() {
@@ -1131,11 +1467,15 @@
   function exportStationsForKsheet(delim) {
     if (!lastResult) return showToast('请先执行 Bowditch 平差');
     const dec = coordDec();
+    const ds = getFinalAdjustedDataset(lastResult);
     const header = ['Station', 'X(Easting)', 'Y(Northing)', 'Z(Reduced Level)', 'Note'].join(delim);
     const lines = [header];
-    for (const pt of lastResult.uniquePoints) {
-      const note = pt.role === 'start' ? '导线起算点' : pt.role === 'end' ? '导线终点' : 'Bowditch平差导线点';
-      lines.push([pt.name, pt.e.toFixed(dec), pt.n.toFixed(dec), '', note].join(delim));
+    const seen = new Set();
+    for (const st of ds.stations) {
+      if (seen.has(st.name)) continue;
+      seen.add(st.name);
+      const rlStr = Number.isFinite(st.rl) ? st.rl.toFixed(dec) : '';
+      lines.push([st.name, st.e.toFixed(dec), st.n.toFixed(dec), rlStr, st.mark].join(delim));
     }
     const isTab = delim === '\t';
     triggerDownload(
@@ -1219,7 +1559,13 @@
       runOriginCheck(true);
     });
     $('originScaleFactor').addEventListener('change', () => {
-      if (fixedPoints.length && gsiParsed) runOriginCheck(true);
+      if (gsiParsed) runOriginCheck(true);
+    });
+    $('optShowHeightCheck').addEventListener('change', () => {
+      renderOriginCheckResults();
+    });
+    $('optTrigRlEstimate').addEventListener('change', () => {
+      if (lastResult) renderFinalAdjustedSheet(lastResult);
     });
     $('fpMappingBox').addEventListener('change', (e) => {
       const sel = e.target.closest('select[data-fp-alias]');
@@ -1287,7 +1633,7 @@
       lastResult = null;
       lastEspgEval = null;
       $('gsiSummaryBox').innerHTML = '';
-      $('fpMappingBox').innerHTML = '';
+      renderPointMappingSidebar(null);
       $('originCheckResultBox').innerHTML =
         '<div class="notice info">导入 GSI 后，在上方粘贴已知 Fixed Point 坐标即可执行 ESPG Origin Check。</div>';
       $('solveMsgBox').innerHTML = '';
@@ -1372,6 +1718,8 @@
 
     $('runBowditchBtn').addEventListener('click', runBowditch);
     $('coord-decimals').addEventListener('change', () => lastResult && renderResults(lastResult));
+    $('exportFinalSheetBtn').addEventListener('click', exportFinalSheetCSV);
+    $('exportCustomCoordsBtn').addEventListener('click', exportCustomCoords);
     $('exportReportCsvBtn').addEventListener('click', exportBowditchCSV);
     $('exportKsheetCsvBtn').addEventListener('click', () => exportStationsForKsheet(','));
     $('exportKsheetTxtBtn').addEventListener('click', () => exportStationsForKsheet('\t'));

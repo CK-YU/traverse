@@ -128,4 +128,38 @@ test('Evaluates HK ESPG (2025) Chapter 3 Origin Check & Traverse Dual-Grade comp
   assert.equal(fullEval.primary.overallPass, false);
   assert.equal(fullEval.secondary.overallPass, true);
   assert.equal(fullEval.achievedGrade, 'Secondary');
+
+  // v1.2 checks: OTSM / NTSM mapping separation
+  assert.equal(origin.mappingGroups.otsm.length, 6);
+  assert.equal(origin.mappingGroups.ntsm.length, 3);
+  assert.equal(
+    origin.mappingGroups.ntsm.map((m) => m.gsiName).join(','),
+    'WF182,WF183,WF184'
+  );
+
+  // v1.2 checks: individual fixed-point ray bearing discrepancies (Obs Hz - Calc Bearing)
+  const wf71Ray = startChk.rayChecks.find((r) => r.fpName === 'WF71');
+  const wf73Ray = startChk.rayChecks.find((r) => r.fpName === 'WF73');
+  assert.ok(Math.abs(wf71Ray.brgDiffSec + 2.3) < 0.3);
+  assert.ok(Math.abs(wf73Ray.brgDiffSec + 18.6) < 0.3);
+
+  const n104Ray = endChk.rayChecks.find((r) => r.fpName === 'C7N104');
+  const wf106Ray = endChk.rayChecks.find((r) => r.fpName === 'WF106');
+  assert.ok(Math.abs(n104Ray.brgDiffSec + 0.1) < 0.3);
+  assert.ok(Math.abs(wf106Ray.brgDiffSec + 20.2) < 0.3);
+
+  // v1.2 checks: Reciprocal leg checks between adjacent stations (4 legs, all <= 10mm)
+  assert.equal(origin.reciprocal.valid, true);
+  assert.equal(origin.reciprocal.legs.length, 4);
+  assert.equal(origin.reciprocal.allHdPass, true);
+  assert.ok(origin.reciprocal.maxHdDiffMm <= 2.5);
+  assert.equal(origin.reciprocal.legs[0].fromLabel, 'WF72');
+  assert.equal(origin.reciprocal.legs[0].toLabel, 'WF182');
+  assert.equal(origin.reciprocal.legs[3].toLabel, 'C7N105');
+
+  // v1.2 checks: Optional 2+1 trig height estimation
+  const estRls = E.estimateOptionalTrigHeights(bowditchRes, origin.reciprocal, fps);
+  assert.ok(Math.abs(estRls.get('WF72') - 9.722) < 1e-6);
+  assert.ok(Math.abs(estRls.get('N105') - 10.832) < 1e-6);
+  assert.ok(estRls.get('WF182') > 9.4 && estRls.get('WF182') < 9.6);
 });

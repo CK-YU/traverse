@@ -365,7 +365,7 @@ table {
 }
 
 th, td {
-  padding: 6px 8px;
+  padding: 5px 7px;
   border-bottom: 1px solid var(--border-subtle);
   text-align: left;
   white-space: nowrap;
@@ -615,6 +615,182 @@ tr:last-child td { border-bottom: none; }
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* ==================== v1.2 Two-Column Shell & Left OTSM/NTSM Sidebar ==================== */
+.app-shell {
+  max-width: 1580px;
+  margin: 0 auto;
+  padding: 12px 12px 44px;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.main-flow {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mapping-sidebar {
+  padding: 11px;
+}
+
+@media (min-width: 1160px) {
+  .app-shell {
+    grid-template-columns: 274px minmax(0, 1fr);
+    gap: 14px;
+    padding: 12px 16px 44px;
+  }
+
+  .mapping-sidebar {
+    position: sticky;
+    top: 64px;
+    max-height: calc(100vh - 78px);
+    overflow-y: auto;
+  }
+}
+
+.sidebar-head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 9px;
+}
+
+.mapping-groups {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+@media (min-width: 680px) and (max-width: 1159px) {
+  .mapping-groups {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.mapping-group-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 9px;
+}
+
+.mapping-group-box.otsm {
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+.mapping-group-box.ntsm {
+  border-color: rgba(56, 189, 248, 0.34);
+}
+
+.mapping-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 7px;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.mapping-col-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mapping-row-item {
+  display: grid;
+  grid-template-columns: 62px 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.mapping-row-item .gsi-pt {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mapping-row-item select {
+  width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+  font-size: 11px;
+}
+
+.check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.check-inline input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+/* ==================== Final Adjusted Staggered Sheet & Custom Exporter ==================== */
+.final-sheet-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 12px;
+}
+
+.staggered-table th {
+  text-decoration: underline;
+  font-style: italic;
+}
+
+.staggered-table tr.stagger-stn td {
+  background: var(--surface);
+  font-weight: 700;
+}
+
+.staggered-table tr.stagger-leg td {
+  background: var(--surface-alt);
+  color: var(--accent);
+  font-size: 11.5px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.custom-export-bar {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  align-items: end;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+@media (min-width: 820px) {
+  .custom-export-bar {
+    grid-template-columns: 1.15fr 1.15fr 1.15fr auto auto;
+  }
+}
+
+.export-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 2px;
 }
 
 .hidden { display: none !important; }
