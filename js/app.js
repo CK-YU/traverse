@@ -284,6 +284,20 @@
     return gHit || null;
   }
 
+  function updateAdvControlSummary() {
+    const el = $('advControlSummary');
+    if (!el) return;
+    const modeTxt = mode === 'loop' ? '闭合导线' : '附合导线';
+    const sE = $('ctrl-start-e').value.trim();
+    const sN = $('ctrl-start-n').value.trim();
+    const eE = $('ctrl-end-e').value.trim();
+    const eN = $('ctrl-end-n').value.trim();
+    const dec = coordDec();
+    const startPart = sE && sN ? `起算(${sE}, ${sN})` : '起算待填';
+    const endPart = mode === 'loop' ? '闭合回起算站' : eE && eN ? `闭合(${eE}, ${eN})` : '闭合待填';
+    el.textContent = `${modeTxt} · ${startPart} → ${endPart} · ${dec}位小数`;
+  }
+
   function setMode(nextMode) {
     mode = nextMode === 'loop' ? 'loop' : 'link';
     $('traverseModeGroup').querySelectorAll('.seg-btn').forEach((b) => {
@@ -291,7 +305,7 @@
     });
     const isLoop = mode === 'loop';
     $('closingControlTitle').textContent = isLoop
-      ? '闭合控制（闭合导线自动闭合回起算站，可选闭合定向方位角）'
+      ? '闭合控制（闭合导线自动闭合回起算站，可选闭合方位角）'
       : '闭合控制（End Known Station & Closing RO）';
     $('ctrl-end-e').disabled = isLoop;
     $('ctrl-end-n').disabled = isLoop;
@@ -299,6 +313,7 @@
       $('ctrl-end-e').value = $('ctrl-start-e').value;
       $('ctrl-end-n').value = $('ctrl-start-n').value;
     }
+    updateAdvControlSummary();
   }
 
   function autoCalcOrientationFromRO(isStart) {
@@ -315,7 +330,10 @@
   }
 
   function syncControlInputsFromRows(gsiKnownCoords = []) {
-    if (!rows.length) return;
+    if (!rows.length) {
+      updateAdvControlSummary();
+      return;
+    }
     const dec = coordDec();
     const first = rows[0];
     const last = rows[rows.length - 1];
@@ -352,6 +370,7 @@
         $('ctrl-end-brg').value = $('ctrl-start-brg').value;
       }
     }
+    updateAdvControlSummary();
   }
 
   function autoFillControlsFromGsi(built) {
@@ -387,13 +406,87 @@
   }
 
   /* ==================== STEP 2: Fixed Point Origin Check & Reciprocal QC ==================== */
+  function isGlobalHeightEnabled() {
+    return Boolean($('optGlobalHeight') && $('optGlobalHeight').checked);
+  }
+
+  function updateWorkspaceStatusBar() {
+    const setupBadge = $('tabBadge-setup');
+    const checkBadge = $('tabBadge-check');
+    const resultBadge = $('tabBadge-result');
+    const liveStrip = $('liveSummaryStrip');
+
+    if (setupBadge) setupBadge.textContent = `${rows.length}站`;
+
+    if (checkBadge) {
+      if (originCheckRes && originCheckRes.valid && originCheckRes.checks.length) {
+        if (originCheckRes.overallPrimaryPass) {
+          checkBadge.textContent = 'P✓';
+          checkBadge.className = 'tab-badge ok';
+        } else if (originCheckRes.overallSecondaryPass) {
+          checkBadge.textContent = 'S✓';
+          checkBadge.className = 'tab-badge warn';
+        } else {
+          checkBadge.textContent = '超限';
+          checkBadge.className = 'tab-badge err';
+        }
+      } else if (originCheckRes && originCheckRes.reciprocal && originCheckRes.reciprocal.legs.length) {
+        const ok = originCheckRes.reciprocal.allHdPass;
+        checkBadge.textContent = ok ? `往返${originCheckRes.reciprocal.legs.length}✓` : '往返超限';
+        checkBadge.className = `tab-badge ${ok ? 'ok' : 'err'}`;
+      } else {
+        checkBadge.textContent = '待检';
+        checkBadge.className = 'tab-badge';
+      }
+    }
+
+    if (resultBadge) {
+      if (lastResult && lastResult.valid) {
+        const ratio = Number.isFinite(lastResult.precisionDenom)
+          ? `1:${Math.round(lastResult.precisionDenom).toLocaleString()}`
+          : '1:∞';
+        resultBadge.textContent = ratio;
+        const cls =
+          lastEspgEval && lastEspgEval.primary.overallPass
+            ? 'ok'
+            : lastEspgEval && lastEspgEval.secondary.overallPass
+              ? 'warn'
+              : 'err';
+        resultBadge.className = `tab-badge ${cls}`;
+      } else {
+        resultBadge.textContent = '—';
+        resultBadge.className = 'tab-badge';
+      }
+    }
+
+    if (liveStrip) {
+      if (lastResult && lastResult.valid && lastEspgEval) {
+        const ang = lastResult.hasAngularClosure
+          ? `fβ ${lastResult.angularMisclosureSec >= 0 ? '+' : ''}${lastResult.angularMisclosureSec.toFixed(1)}″`
+          : '未闭合角';
+        const fs = `fs ${(lastResult.linearMisclosure * 1000).toFixed(1)}mm`;
+        const pTag = passTag(lastEspgEval.primary.overallPass, 'Primary', 'Primary');
+        const sTag = passTag(lastEspgEval.secondary.overallPass, 'Secondary', 'Secondary');
+        liveStrip.innerHTML = `<span>${esc(ang)}</span><span>·</span><span>${esc(fs)}</span>${pTag}${sTag}`;
+      } else if (gsiParsed && gsiParsed.valid) {
+        liveStrip.textContent = `已导入 ${gsiParsed.stationBlocks.length} 站 · 请完善固定点或控制点以执行平差`;
+      } else {
+        liveStrip.textContent = '导入 Leica GSI 与固定点即可自动检核并平差';
+      }
+    }
+  }
+
   function renderPointMappingSidebar(mappingGroups) {
     const mapBox = $('fpMappingBox');
+    const badge = $('mappingCountBadge');
     if (!gsiParsed || !gsiParsed.valid || !mappingGroups || !mappingGroups.all.length) {
+      if (badge) badge.textContent = '0 / 0';
       mapBox.innerHTML =
-        '<div class="notice info" style="margin-top:6px;">导入 GSI 与固定点后自动区分 OTSM（旧控制点）与 NTSM（新测站）。</div>';
+        '<div class="notice info" style="margin-top:0;">导入 GSI 与固定点后自动区分 OTSM（旧控制点）与 NTSM（新测站）。</div>';
       return;
     }
+
+    if (badge) badge.textContent = `O:${mappingGroups.otsm.length} · N:${mappingGroups.ntsm.length}`;
 
     const fpOptions = (sel) =>
       `<option value="">— NTSM —</option>` +
@@ -456,8 +549,9 @@
       originCheckRes = null;
       renderPointMappingSidebar(null);
       $('originCheckResultBox').innerHTML = fixedPoints.length
-        ? `<div class="notice warn">已识别 ${fixedPoints.length} 个固定点，请先在 STEP 1 导入 Leica GSI 数据后再执行检核。</div>`
-        : '<div class="notice info">导入 GSI 并粘贴固定点坐标后，自动检验 Start/End Setup 的<b>夹角误差、方位角误差、平距误差</b>及<b>相邻测站往返平距差</b>。</div>';
+        ? `<div class="notice warn">已识别 ${fixedPoints.length} 个固定点，请先点击顶部「📂 导入 GSI」后再执行检核。</div>`
+        : '<div class="notice info">导入 GSI 并输入固定点后，自动检验起闭夹角、方位角差、边长误差及相邻测站往返平距差。</div>';
+      updateWorkspaceStatusBar();
       return;
     }
 
@@ -477,6 +571,7 @@
       };
       renderOriginCheckResults();
       if (lastResult) renderEspgCompliancePanel();
+      updateWorkspaceStatusBar();
       return;
     }
 
@@ -498,6 +593,7 @@
     }
     syncControlInputsFromRows(gsiParsed.knownCoords);
     runBowditch();
+    updateWorkspaceStatusBar();
 
     if (!silent) {
       const cnt = originCheckRes.valid ? originCheckRes.checks.length : 0;
@@ -518,14 +614,14 @@
         return `
           <tr>
             <td class="mono"><b>${esc(l.fromLabel)}</b> ${fromBadge} ↔ <b>${esc(l.toLabel)}</b> ${toBadge}</td>
-            <td class="mono" style="color:var(--text-muted);">站#${l.fromSetupNo} ↔ 站#${l.toSetupNo}</td>
+            <td class="mono" style="color:var(--text-muted);">#${l.fromSetupNo} ↔ #${l.toSetupNo}</td>
             <td class="mono">${Number.isFinite(l.fwdHd) ? l.fwdHd.toFixed(4) : '—'}</td>
             <td class="mono">${Number.isFinite(l.bwdHd) ? l.bwdHd.toFixed(4) : '—'}</td>
             <td class="mono"><b>${Number.isFinite(l.meanHd) ? l.meanHd.toFixed(4) : '—'}</b></td>
             <td class="mono" style="font-weight:800; color:${l.hdPass ? 'var(--success)' : 'var(--danger)'};">
               ${l.hdDiffMm !== null ? `${dSign}${l.hdDiffMm.toFixed(1)} mm` : '—'}
             </td>
-            <td class="mono">${passTag(l.hdPass)} <span style="font-size:10.5px; color:var(--text-muted);">≤10mm</span></td>
+            <td class="mono" title="ESPG §3.5.1(b) 限差 ≤ 10 mm">${passTag(l.hdPass, 'OK', '超限')}</td>
             <td class="mono">${l.brgDiffSec !== null ? `${bSign}${l.brgDiffSec.toFixed(1)}″` : '—'}</td>
             ${showHeight ? `<td class="mono">${l.dhClosureMm !== null ? `${hSign}${l.dhClosureMm.toFixed(1)} mm` : '—'}</td>` : ''}
           </tr>
@@ -535,22 +631,22 @@
 
     return `
       <div class="sub-section-title">
-        <span>3) 相邻测站往返观测互差检核（Reciprocal Leg Check · ESPG §3.5.1b）</span>
-        <span style="font-size:11px; color:var(--text-muted); font-weight:500;">仅作外业 QC 检核（Primary/Secondary 均 ≤10 mm）；往返平均平距进入平面平差</span>
+        <span>3) 相邻测站往返观测互差（Reciprocal Check · ESPG §3.5.1b ≤10mm）</span>
+        <span style="font-size:11px; color:var(--text-muted); font-weight:500;">共 ${reciprocal.legs.length} 条往返边 · 往返平均平距进入平面平差</span>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>互测测站边 (去测 ↔ 返测)</th>
-              <th>测站对</th>
-              <th>去测平距 (m)</th>
-              <th>返测平距 (m)</th>
-              <th>平均平距 (m)</th>
-              <th>往返平距差 ΔHD</th>
-              <th>ESPG 判定</th>
-              <th>往返方位角差</th>
-              ${showHeight ? '<th>三角高差闭差 (2+1参考)</th>' : ''}
+              <th>互测测站边</th>
+              <th>站对</th>
+              <th>去测 (m)</th>
+              <th>返测 (m)</th>
+              <th>平均 (m)</th>
+              <th>往返差 ΔHD</th>
+              <th>≤10mm</th>
+              <th>方位角差</th>
+              ${showHeight ? '<th>高差闭差 (2+1)</th>' : ''}
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
@@ -561,7 +657,7 @@
 
   function renderOriginCheckResults() {
     const outBox = $('originCheckResultBox');
-    const showHeight = Boolean($('optShowHeightCheck') && $('optShowHeightCheck').checked);
+    const showHeight = isGlobalHeightEnabled();
 
     if (!originCheckRes) {
       outBox.innerHTML = '<div class="notice info">请先导入 GSI 与固定点坐标表。</div>';
@@ -572,7 +668,7 @@
 
     if (!originCheckRes.valid) {
       const msg = originCheckRes.noFixedPoints
-        ? '尚未输入 Fixed Point 坐标表（粘贴 <code>P E N [RL]</code> 后可进行起闭固定点检核）。下方已先行列出相邻测站往返平距互差：'
+        ? '尚未输入 Fixed Point 坐标表（在「① 数据与设站」粘贴 <code>P E N [RL]</code> 后可进行起闭固定点检核）。下方已先行列出相邻测站往返平距互差：'
         : esc(originCheckRes.error || '请先输入固定点列表');
       outBox.innerHTML = `<div class="notice ${originCheckRes.noFixedPoints ? 'info' : 'warn'}">${msg}</div>${recipHtml}`;
       return;
@@ -580,7 +676,7 @@
 
     if (!originCheckRes.checks.length) {
       outBox.innerHTML =
-        `<div class="notice warn">未在 GSI 中找到「设站点 + 至少 2 个观测目标」均匹配 Fixed Point 的测站，请在左侧「点名映射」栏核对 OTSM 绑定。</div>${recipHtml}`;
+        `<div class="notice warn">未在 GSI 中找到「设站点 + 至少 2 个观测目标」均匹配 Fixed Point 的测站，可点击顶部「🏷 点名映射」核对 OTSM 绑定。</div>${recipHtml}`;
       return;
     }
 
@@ -592,14 +688,14 @@
       <div class="espg-summary-bar">
         <div class="espg-grade-card ${primPass ? 'pass' : 'fail'}">
           <div>
-            <div class="espg-grade-title">ESPG Primary Traverse（主导线 2D Origin Check）</div>
-            <div class="espg-grade-desc">夹角 ±5″ · 平距 ±(10mm + 33ppm)（2+1 平面判定）</div>
+            <div class="espg-grade-title">ESPG Primary（主导线 2D Origin Check）</div>
+            <div class="espg-grade-desc">夹角 ±5″ · 平距 ±(10mm + 33ppm)</div>
           </div>
           ${passTag(primPass, '符合 Primary', '超出 Primary')}
         </div>
         <div class="espg-grade-card ${secPass ? 'pass' : 'fail'}">
           <div>
-            <div class="espg-grade-title">ESPG Secondary Traverse（次导线 2D Origin Check）</div>
+            <div class="espg-grade-title">ESPG Secondary（次导线 2D Origin Check）</div>
             <div class="espg-grade-desc">夹角 ±60″ (&lt;100m) / ±30″ (&gt;100m) · 平距 ±(15mm + 100ppm)</div>
           </div>
           ${passTag(secPass, '符合 Secondary', '超出 Secondary')}
@@ -607,19 +703,19 @@
       </div>
     `;
 
-    // Table 1: Included Angle Check (Start Setup & End Setup)
+    // Table 1: Included Angle Check (compact: merged P/S badge column)
     const angleRows = [];
     for (const chk of originCheckRes.checks) {
       const stnTitle =
         chk.gsiStation === chk.fpStation
           ? `<b>${esc(chk.fpStation)}</b>`
-          : `<b>${esc(chk.fpStation)}</b> <span style="color:var(--text-muted);">(GSI:${esc(chk.gsiStation)})</span>`;
+          : `<b>${esc(chk.fpStation)}</b> <span style="color:var(--text-muted);">(${esc(chk.gsiStation)})</span>`;
       for (const a of chk.angleChecks) {
         const sign = a.angleDiffSec >= 0 ? '+' : '';
         const setTxt = a.setChecks.length
           ? a.setChecks.map((s) => `S${s.setNo}:${s.diffSec >= 0 ? '+' : ''}${s.diffSec.toFixed(1)}″`).join(' / ')
           : '—';
-        const dispTxt = `横向≈${a.lateralDispMaxMm.toFixed(1)}mm`;
+        const tolTitle = `Primary ±${a.primAngleTolSec}″ / Secondary ±${a.secAngleTolSec}″ · 横向≈${a.lateralDispMaxMm.toFixed(1)}mm`;
         angleRows.push(`
           <tr>
             <td><span class="tag ${chk.role === 'start' ? 'tag-amber' : chk.role === 'end' ? 'tag-blue' : 'tag-green'}">${esc(chk.roleLabel)}</span></td>
@@ -627,22 +723,19 @@
             <td class="mono">${esc(a.fromFp)} → ${esc(a.toFp)}</td>
             <td class="mono">${B.formatDMS(a.calcAngleDeg, 1)}</td>
             <td class="mono">${B.formatDMS(a.obsAngleDeg, 1)}</td>
-            <td class="mono" style="font-weight:800; color:${a.primaryAnglePass ? 'var(--success)' : a.secondaryAnglePass ? 'var(--amber)' : 'var(--danger)'};">
+            <td class="mono" style="font-weight:800; color:${a.primaryAnglePass ? 'var(--success)' : a.secondaryAnglePass ? 'var(--amber)' : 'var(--danger)'};" title="${esc(tolTitle)}">
               ${sign}${a.angleDiffSec.toFixed(1)}″
-              <div style="font-size:10px; font-weight:500; color:var(--text-muted);">${esc(dispTxt)}</div>
             </td>
-            <td class="mono" style="font-size:11px;">
-              ${esc(setTxt)}
-              <div style="font-size:10px; color:var(--text-muted);">max 2C: ${a.max2CSec.toFixed(1)}″</div>
+            <td class="mono" style="font-size:11px; color:var(--text-muted);" title="max 2C: ${a.max2CSec.toFixed(1)}″">${esc(setTxt)}</td>
+            <td class="mono" title="${esc(tolTitle)}">
+              ${passTag(a.primaryAnglePass, 'P', 'P')} ${passTag(a.secondaryAnglePass, 'S', 'S')}
             </td>
-            <td class="mono">${passTag(a.primaryAnglePass)} <span style="font-size:10.5px; color:var(--text-muted);">±${a.primAngleTolSec}″</span></td>
-            <td class="mono">${passTag(a.secondaryAnglePass)} <span style="font-size:10.5px; color:var(--text-muted);">±${a.secAngleTolSec}″</span></td>
           </tr>
         `);
       }
     }
 
-    // Table 2: Bearing Discrepancy + Distance Check (+ optional 2+1 Height reference) per fixed-point ray
+    // Table 2: Bearing Discrepancy + Distance Check (compact: merged P/S badge column)
     const rayRows = [];
     for (const chk of originCheckRes.checks) {
       for (const r of chk.rayChecks) {
@@ -652,26 +745,27 @@
         const hSign = r.heightDiffMm !== null && r.heightDiffMm >= 0 ? '+' : '';
         const relTxt = Number.isFinite(r.distRelDenom) ? `1:${Math.round(r.distRelDenom).toLocaleString()}` : '1:∞';
         const brgColor = r.primaryBrgPass ? 'var(--success)' : r.secondaryBrgPass ? 'var(--amber)' : 'var(--danger)';
+        const brgTip = `Primary ±${r.primBrgTolSec}″ / Secondary ±${r.secBrgTolSec}″`;
+        const distTip = `相对精度 ${relTxt} · Primary ±${r.primDistTolMm.toFixed(1)}mm / Secondary ±${r.secDistTolMm.toFixed(1)}mm`;
         rayRows.push(`
           <tr>
             <td class="mono"><b>${esc(chk.fpStation)} → ${esc(r.fpName)}</b> ${isRec ? '<span class="tag tag-green">推荐 RO</span>' : ''}</td>
             <td class="mono">${B.formatDMS(r.calcBrgDeg, 1)}</td>
-            <td class="mono">${B.formatDMS(r.obsHzDeg, 1)}</td>
-            <td class="mono" style="font-weight:800; color:${brgColor};">
+            <td class="mono"><b>${B.formatDMS(r.obsHzDeg, 1)}</b></td>
+            <td class="mono" style="font-weight:800; color:${brgColor};" title="${esc(brgTip)}">
               ${r.brgDiffSec !== null ? `${bSign}${r.brgDiffSec.toFixed(1)}″` : '—'}
-              <div style="font-size:10px; font-weight:500; color:var(--text-muted);">P:${r.primaryBrgPass ? 'OK' : '超±' + r.primBrgTolSec + '″'} / S:${r.secondaryBrgPass ? 'OK' : '超±' + r.secBrgTolSec + '″'}</div>
             </td>
             <td class="mono">${r.calcHd.toFixed(4)}</td>
             <td class="mono">${Number.isFinite(r.obsHd) ? r.obsHd.toFixed(4) : '—'}</td>
-            <td class="mono" style="font-weight:700;">
+            <td class="mono" style="font-weight:700;" title="${esc(distTip)}">
               ${r.distDiffMm !== null ? `${dSign}${r.distDiffMm.toFixed(1)} mm` : '—'}
-              <div style="font-size:10px; color:var(--text-muted);">${esc(relTxt)}</div>
             </td>
-            <td class="mono">${passTag(r.primaryDistPass)} <span style="font-size:10.5px; color:var(--text-muted);">±${r.primDistTolMm.toFixed(1)}mm</span></td>
-            <td class="mono">${passTag(r.secondaryDistPass)} <span style="font-size:10.5px; color:var(--text-muted);">±${r.secDistTolMm.toFixed(1)}mm</span></td>
+            <td class="mono" title="${esc(distTip)}">
+              ${passTag(r.primaryDistPass, 'P', 'P')} ${passTag(r.secondaryDistPass, 'S', 'S')}
+            </td>
             ${
               showHeight
-                ? `<td class="mono">${r.heightDiffMm !== null ? `${hSign}${r.heightDiffMm.toFixed(1)} mm` : '—'}${r.heightPass !== null ? ` ${passTag(r.heightPass, 'OK', '超限')}` : ''}</td>`
+                ? `<td class="mono">${r.heightDiffMm !== null ? `${hSign}${r.heightDiffMm.toFixed(1)} mm` : '—'}</td>`
                 : ''
             }
           </tr>
@@ -682,8 +776,8 @@
     outBox.innerHTML = `
       ${summaryHtml}
       <div class="sub-section-title">
-        <span>1) 起算 / 闭合固定点夹角检核（Included Horizontal Angle Check · ESPG §3.5.1）</span>
-        <span style="font-size:11px; color:var(--text-muted); font-weight:500;">Scale Factor = ${originCheckRes.scaleFactor.toFixed(6)}</span>
+        <span>1) 起闭固定点夹角检核（Included Angle · ESPG §3.5.1）</span>
+        <span style="font-size:11px; color:var(--text-muted); font-weight:500;">SF = ${originCheckRes.scaleFactor.toFixed(6)} · 悬停徽章看限差</span>
       </div>
       <div class="table-wrap">
         <table>
@@ -691,13 +785,12 @@
             <tr>
               <th>位置</th>
               <th>设站点</th>
-              <th>顺时针夹角 (P1 → P2)</th>
-              <th>计算夹角 (Calc)</th>
-              <th>观测夹角 (Obs)</th>
-              <th>夹角误差 (Obs−Calc)</th>
-              <th>测回分项 / 2C</th>
-              <th>Primary 限差</th>
-              <th>Secondary 限差</th>
+              <th>顺时针夹角</th>
+              <th>计算夹角</th>
+              <th>观测夹角</th>
+              <th>夹角误差</th>
+              <th>测回分项</th>
+              <th>P / S 判定</th>
             </tr>
           </thead>
           <tbody>${angleRows.join('')}</tbody>
@@ -705,23 +798,22 @@
       </div>
 
       <div class="sub-section-title">
-        <span>2) 固定点方位角差与边长检核（Bearing &amp; Distance Check · ESPG §3.5.1）</span>
-        <span style="font-size:11px; color:var(--text-muted); font-weight:500;">方位角差 = 观测方位角 (Obs Hz) − 计算方位角 (Calc Brg)</span>
+        <span>2) 固定点方位角差与边长检核（Bearing &amp; Distance · ESPG §3.5.1）</span>
+        <span style="font-size:11px; color:var(--text-muted); font-weight:500;">方位角差 = Obs Hz − Calc Brg</span>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>检核边 (设站 → 固定点)</th>
-              <th>计算方位角 (Calc)</th>
-              <th>观测方位角 (Obs)</th>
-              <th>方位角差 (Obs−Calc)</th>
+              <th>检核边</th>
+              <th>计算方位角</th>
+              <th>观测方位角</th>
+              <th>方位角差</th>
               <th>计算平距 (m)</th>
               <th>观测平距 (m)</th>
               <th>平距误差</th>
-              <th>Primary 平距</th>
-              <th>Secondary 平距</th>
-              ${showHeight ? '<th>高差参考 ΔH−ΔRL</th>' : ''}
+              <th>平距 P / S</th>
+              ${showHeight ? '<th>ΔH−ΔRL (2+1)</th>' : ''}
             </tr>
           </thead>
           <tbody>${rayRows.join('')}</tbody>
@@ -849,11 +941,12 @@
   function renderStationTable() {
     const tbody = $('stationTableBody');
     $('stationCountHint').textContent = rows.length
-      ? `共 ${rows.length} 个测站（ESPG §3.5.1 外业 QC：Primary ≥2测回/较差≤10″ · 测距差≤5mm · 往返差≤10mm）`
+      ? `共 ${rows.length} 站（悬停质控看 2C / 测回较差 / 测距散差，往返差见「② 检核报告」）`
       : '尚未导入测站';
 
     if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="11" style="text-align:center; color:var(--text-muted); padding:14px;">请点击上方导入 .GSI 文件或加载内置示范样例</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; color:var(--text-muted); padding:14px;">请点击顶部「📂 导入 GSI」或加载示范样例</td></tr>';
+      updateWorkspaceStatusBar();
       return;
     }
 
@@ -865,39 +958,46 @@
           : `<option value="${esc(curVal)}" selected>${esc(curVal)}</option>`;
 
       const methodCls = r.methodLabel.includes('FL+FR') ? 'tag-green' : r.methodLabel.includes('单盘') ? 'tag-amber' : 'tag-blue';
-      const twoCTxt = r.max2CSec !== null ? `2C≤${r.max2CSec.toFixed(1)}″` : '—';
-      const spreadTxt = r.setSpreadSec !== null ? ` · 差${r.setSpreadSec.toFixed(1)}″` : '';
-      const qcWarn = (r.max2CSec !== null && r.max2CSec > 20) || (r.setSpreadSec !== null && r.setSpreadSec > 10);
+      const methodShort = r.methodLabel.replace(' (FL+FR)', '').replace(' (FL)', 'FL');
 
-      const recipTxt = r.recipDiffMm !== null ? `${r.recipDiffMm >= 0 ? '+' : ''}${r.recipDiffMm.toFixed(1)}mm` : r.distSource || '—';
-      const hdSpreadTxt = Number.isFinite(r.maxHdSpreadMm) && r.maxHdSpreadMm > 0 ? ` / 散${r.maxHdSpreadMm.toFixed(1)}mm` : '';
-      const recipWarn =
-        (r.recipDiffMm !== null && Math.abs(r.recipDiffMm) > 10) ||
+      const qcParts = [];
+      if (r.max2CSec !== null) qcParts.push(`2C:${r.max2CSec.toFixed(1)}″`);
+      if (r.setSpreadSec !== null) qcParts.push(`较差:${r.setSpreadSec.toFixed(1)}″`);
+      if (Number.isFinite(r.maxHdSpreadMm) && r.maxHdSpreadMm > 0) qcParts.push(`测距散:${r.maxHdSpreadMm.toFixed(1)}mm`);
+      const qcTip = qcParts.length ? qcParts.join(' · ') : r.distSource || '手动输入';
+
+      const qcWarn =
+        (r.max2CSec !== null && r.max2CSec > 20) ||
+        (r.setSpreadSec !== null && r.setSpreadSec > 10) ||
         (Number.isFinite(r.maxHdSpreadMm) && r.maxHdSpreadMm > 5);
+      const qcBadgeText =
+        r.max2CSec !== null
+          ? `${qcWarn ? '!' : '✓'} ${r.setSpreadSec !== null ? `Δ${r.setSpreadSec.toFixed(1)}″` : `2C:${r.max2CSec.toFixed(0)}″`}`
+          : r.distSource || '—';
 
       const bsControl = r.targets && r.targets.length
         ? `<select class="table-select" data-row="${idx}" data-field="bs">${targetOpts(r.bs)}</select>`
-        : `<input class="table-input" style="width:68px;" data-row="${idx}" data-field="bs" value="${esc(r.bs)}" />`;
+        : `<input class="table-input" style="width:66px;" data-row="${idx}" data-field="bs" value="${esc(r.bs)}" />`;
       const fsControl = r.targets && r.targets.length
         ? `<select class="table-select" data-row="${idx}" data-field="fs">${targetOpts(r.fs)}</select>`
-        : `<input class="table-input" style="width:68px;" data-row="${idx}" data-field="fs" value="${esc(r.fs)}" />`;
+        : `<input class="table-input" style="width:66px;" data-row="${idx}" data-field="fs" value="${esc(r.fs)}" />`;
 
       html.push(`
         <tr>
           <td class="mono">${idx + 1}</td>
           <td><input class="table-input" style="width:68px; font-weight:700;" data-row="${idx}" data-field="station" value="${esc(r.station)}" /></td>
-          <td><span class="tag ${methodCls}">${esc(r.methodLabel)}</span></td>
+          <td><span class="tag ${methodCls}" title="${esc(r.methodLabel)}">${esc(methodShort)}</span></td>
           <td>${bsControl}</td>
           <td>${fsControl}</td>
-          <td class="mono">
+          <td class="mono" title="${B.formatDMS(r.angleDeg, 1, true)}">
             <input class="table-input" style="width:88px;" data-row="${idx}" data-field="angle" value="${Number.isFinite(r.angleDeg) ? B.formatPackedDMS(r.angleDeg, 1, true) : ''}" />
-            <div style="font-size:10.5px; color:var(--text-muted);">${B.formatDMS(r.angleDeg, 1, true)}</div>
           </td>
-          <td class="mono">${qcWarn ? `<span class="tag tag-amber">${esc(twoCTxt + spreadTxt)}</span>` : esc(twoCTxt + spreadTxt)}</td>
-          <td class="mono">
-            <input class="table-input" style="width:82px;" data-row="${idx}" data-field="dist" ${r.isClosingOrientation ? 'disabled placeholder="仅定向"' : ''} value="${!r.isClosingOrientation && Number.isFinite(r.legDist) ? r.legDist.toFixed(3) : ''}" />
+          <td class="mono" title="${esc(r.distSource || '')}">
+            <input class="table-input" style="width:78px;" data-row="${idx}" data-field="dist" ${r.isClosingOrientation ? 'disabled placeholder="仅定向"' : ''} value="${!r.isClosingOrientation && Number.isFinite(r.legDist) ? r.legDist.toFixed(3) : ''}" />
           </td>
-          <td class="mono">${recipWarn ? `<span class="tag tag-amber">${esc(recipTxt + hdSpreadTxt)}</span>` : esc(recipTxt + hdSpreadTxt)}</td>
+          <td class="mono" title="${esc(qcTip)}">
+            <span class="tag ${qcWarn ? 'tag-amber' : 'tag-green'}">${esc(qcBadgeText)}</span>
+          </td>
           <td style="text-align:center;">
             <input type="checkbox" data-row="${idx}" data-field="closing" ${r.isClosingOrientation ? 'checked' : ''} title="勾选表示此站仅测闭合定向角，不新增导线边" />
           </td>
@@ -920,11 +1020,12 @@
             return `<div class="set-pill"><b>第${s.setNo}测回 (${s.mode})</b>：右角 ${B.formatDMS(s.angleDeg, 1)} · ${c2b} / ${c2f}${hdF}</div>`;
           })
           .join('');
-        html.push(`<tr class="detail-row"><td colspan="11"><div class="set-pill-list">${pills}</div></td></tr>`);
+        html.push(`<tr class="detail-row"><td colspan="10"><div class="set-pill-list">${pills}</div></td></tr>`);
       }
     });
 
     tbody.innerHTML = html.join('');
+    updateWorkspaceStatusBar();
   }
 
   /* ==================== Bowditch Solver & ESPG Dual-Grade Results ==================== */
@@ -939,8 +1040,6 @@
     const endN = mode === 'loop' ? startN : numVal('ctrl-end-n');
     const endBrgRaw = $('ctrl-end-brg').value.trim();
     const endBrg = endBrgRaw ? B.parseAngleInput(endBrgRaw) : null;
-    const tolC = numVal('tol-angle-c') || 20;
-    const minRatio = numVal('tol-ratio-n') || 10000;
 
     const res = B.solveBowditchTraverse({
       mode,
@@ -948,8 +1047,6 @@
       endPoint: { e: endE, n: endN },
       startBsBearingDeg: startBrg,
       closingBearingDeg: Number.isFinite(endBrg) ? endBrg : null,
-      angleTolCoeffSec: tolC,
-      minRatioDenom: minRatio,
       setups: rows.map((r) => ({
         station: r.station,
         bs: r.bs,
@@ -975,14 +1072,19 @@
 
   function renderEspgCompliancePanel() {
     const box = $('espgComplianceBox');
+    const summaryEl = $('espgDrawerSummary');
     if (!lastResult || !lastEspgEval) {
       box.innerHTML = '';
+      if (summaryEl) summaryEl.textContent = '等待计算';
       return;
     }
 
     const ev = lastEspgEval;
     const p = ev.primary;
     const s = ev.secondary;
+    if (summaryEl) {
+      summaryEl.innerHTML = `${passTag(p.overallPass, 'Primary', 'Primary')} ${passTag(s.overallPass, 'Secondary', 'Secondary')}`;
+    }
     const angValStr = ev.hasAngularClosure
       ? `${ev.angularMisclosureSec >= 0 ? '+' : ''}${ev.angularMisclosureSec.toFixed(1)}″`
       : '未闭合角';
@@ -1003,71 +1105,62 @@
     const recipActual = p.maxRecipDiffMm !== null ? `最大 ${p.maxRecipDiffMm.toFixed(1)} mm` : '单向测距';
 
     box.innerHTML = `
-      <div class="espg-matrix-card">
-        <div class="card-head" style="margin-bottom:8px;">
-          <span style="font-size:12.5px; font-weight:800;">香港 ESPG (2025) 第 3 章 — Primary / Secondary 双级限差评定</span>
-          <div class="btn-row" style="gap:6px;">
-            <span style="font-size:11.5px; font-weight:700;">Primary (主导线)：</span>${passTag(p.overallPass, '全部合格', '未达 Primary')}
-            <span style="font-size:11.5px; font-weight:700; margin-left:6px;">Secondary (次导线)：</span>${passTag(s.overallPass, '全部合格', '未达 Secondary')}
-          </div>
-        </div>
-        <div class="table-wrap" style="margin-top:0;">
-          <table>
-            <thead>
-              <tr>
-                <th>ESPG 第 3 章检核项目</th>
-                <th>本次实测值</th>
-                <th>Primary Traverse（主导线限差）</th>
-                <th>Secondary Traverse（次导线限差）</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><b>Origin Check 固定点检核</b> (§3.5)</td>
-                <td class="mono">${esc(originActual)}</td>
-                <td class="mono">${passTag(p.originPass, 'PASS', 'FAIL', '待检')} <span style="color:var(--text-muted);">±5″ · 10mm+33ppm</span></td>
-                <td class="mono">${passTag(s.originPass, 'PASS', 'FAIL', '待检')} <span style="color:var(--text-muted);">±60″/30″ · 15mm+100ppm</span></td>
-              </tr>
-              <tr>
-                <td><b>Bowditch 角度闭合差 fβ</b> (§3.3.3)</td>
-                <td class="mono"><b>${esc(angValStr)}</b> (n=${ev.n})</td>
-                <td class="mono">${passTag(p.anglePass)} <span style="color:var(--text-muted);">±${p.angleTolSec.toFixed(1)}″ (10″√n)</span></td>
-                <td class="mono">${passTag(s.anglePass)} <span style="color:var(--text-muted);">±${s.angleTolSec.toFixed(1)}″ (20″√n)</span></td>
-              </tr>
-              <tr>
-                <td><b>Bowditch 全长闭合差 fs</b> (§3.3.3)</td>
-                <td class="mono"><b>${esc(fsValStr)}</b> (S=${ev.totalLengthM.toFixed(1)}m)</td>
-                <td class="mono">${passTag(p.linearPass)} <span style="color:var(--text-muted);">≤ ${p.linearTolMm.toFixed(1)} mm (5+S/15)</span></td>
-                <td class="mono">${passTag(s.linearPass)} <span style="color:var(--text-muted);">≤ ${s.linearTolMm.toFixed(1)} mm (10+2S/15)</span></td>
-              </tr>
-              <tr>
-                <td><b>外业测回数 / 测回较差</b> (§3.5.1a)</td>
-                <td class="mono">${esc(arcsActual)} · ${esc(spreadActual)}</td>
-                <td class="mono">${passTag(p.arcsPass !== false && p.spreadPass !== false ? (p.arcsPass === null ? null : true) : false)} <span style="color:var(--text-muted);">≥2 测回 · 较差 ≤10″</span></td>
-                <td class="mono">${passTag(s.arcsPass)} <span style="color:var(--text-muted);">≥1 测回 · N.A.</span></td>
-              </tr>
-              <tr>
-                <td><b>同边测距差 / 往返平距差</b> (§3.5.1b)</td>
-                <td class="mono">${esc(hdSpreadActual)} · ${esc(recipActual)}</td>
-                <td class="mono">${passTag(p.hdSpreadPass !== false && p.recipPass !== false ? (p.hdSpreadPass === null && p.recipPass === null ? null : true) : false)} <span style="color:var(--text-muted);">≤5 mm / ≤10 mm</span></td>
-                <td class="mono">${passTag(s.hdSpreadPass !== false && s.recipPass !== false ? (s.hdSpreadPass === null && s.recipPass === null ? null : true) : false)} <span style="color:var(--text-muted);">≤5 mm / ≤10 mm</span></td>
-              </tr>
-              <tr>
-                <td><b>导线总长 / 控制方位角站数</b> (§3.5.1)</td>
-                <td class="mono">${ev.totalLengthM.toFixed(1)} m · ${ev.n} 站</td>
-                <td class="mono">${passTag(p.lengthPass && p.stationCountPass)} <span style="color:var(--text-muted);">≤2,500 m · ≤8 站</span></td>
-                <td class="mono">${passTag(s.lengthPass && s.stationCountPass)} <span style="color:var(--text-muted);">≤1,000 m · ≤15 站</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      <div class="table-wrap" style="margin-top:0;">
+        <table>
+          <thead>
+            <tr>
+              <th>ESPG 第 3 章检核项目</th>
+              <th>本次实测值</th>
+              <th>Primary（主导线限差）</th>
+              <th>Secondary（次导线限差）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><b>Origin Check 固定点检核</b> (§3.5)</td>
+              <td class="mono">${esc(originActual)}</td>
+              <td class="mono">${passTag(p.originPass, 'PASS', 'FAIL', '待检')} <span style="color:var(--text-muted);">±5″ · 10mm+33ppm</span></td>
+              <td class="mono">${passTag(s.originPass, 'PASS', 'FAIL', '待检')} <span style="color:var(--text-muted);">±60″/30″ · 15mm+100ppm</span></td>
+            </tr>
+            <tr>
+              <td><b>Bowditch 角度闭合差 fβ</b> (§3.3.3)</td>
+              <td class="mono"><b>${esc(angValStr)}</b> (n=${ev.n})</td>
+              <td class="mono">${passTag(p.anglePass)} <span style="color:var(--text-muted);">±${p.angleTolSec.toFixed(1)}″ (10″√n)</span></td>
+              <td class="mono">${passTag(s.anglePass)} <span style="color:var(--text-muted);">±${s.angleTolSec.toFixed(1)}″ (20″√n)</span></td>
+            </tr>
+            <tr>
+              <td><b>Bowditch 全长闭合差 fs</b> (§3.3.3)</td>
+              <td class="mono"><b>${esc(fsValStr)}</b> (S=${ev.totalLengthM.toFixed(1)}m)</td>
+              <td class="mono">${passTag(p.linearPass)} <span style="color:var(--text-muted);">≤ ${p.linearTolMm.toFixed(1)} mm (5+S/15)</span></td>
+              <td class="mono">${passTag(s.linearPass)} <span style="color:var(--text-muted);">≤ ${s.linearTolMm.toFixed(1)} mm (10+2S/15)</span></td>
+            </tr>
+            <tr>
+              <td><b>外业测回数 / 测回较差</b> (§3.5.1a)</td>
+              <td class="mono">${esc(arcsActual)} · ${esc(spreadActual)}</td>
+              <td class="mono">${passTag(p.arcsPass !== false && p.spreadPass !== false ? (p.arcsPass === null ? null : true) : false)} <span style="color:var(--text-muted);">≥2 测回 · 较差 ≤10″</span></td>
+              <td class="mono">${passTag(s.arcsPass)} <span style="color:var(--text-muted);">≥1 测回 · N.A.</span></td>
+            </tr>
+            <tr>
+              <td><b>同边测距差 / 往返平距差</b> (§3.5.1b)</td>
+              <td class="mono">${esc(hdSpreadActual)} · ${esc(recipActual)}</td>
+              <td class="mono">${passTag(p.hdSpreadPass !== false && p.recipPass !== false ? (p.hdSpreadPass === null && p.recipPass === null ? null : true) : false)} <span style="color:var(--text-muted);">≤5 mm / ≤10 mm</span></td>
+              <td class="mono">${passTag(s.hdSpreadPass !== false && s.recipPass !== false ? (s.hdSpreadPass === null && s.recipPass === null ? null : true) : false)} <span style="color:var(--text-muted);">≤5 mm / ≤10 mm</span></td>
+            </tr>
+            <tr>
+              <td><b>导线总长 / 控制方位角站数</b> (§3.5.1)</td>
+              <td class="mono">${ev.totalLengthM.toFixed(1)} m · ${ev.n} 站</td>
+              <td class="mono">${passTag(p.lengthPass && p.stationCountPass)} <span style="color:var(--text-muted);">≤2,500 m · ≤8 站</span></td>
+              <td class="mono">${passTag(s.lengthPass && s.stationCountPass)} <span style="color:var(--text-muted);">≤1,000 m · ≤15 站</span></td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     `;
   }
 
   function getFinalAdjustedDataset(res) {
     if (!res || !res.valid) return null;
-    const useTrigRl = Boolean($('optTrigRlEstimate') && $('optTrigRlEstimate').checked);
+    const useTrigRl = isGlobalHeightEnabled();
     const estRlMap = useTrigRl
       ? E.estimateOptionalTrigHeights(
           res,
@@ -1181,15 +1274,19 @@
 
   function renderResults(res) {
     const dec = coordDec();
+    const bowSum = $('bowditchDrawerSummary');
     if (!res) {
       ['kpi-ang', 'kpi-en', 'kpi-fs', 'kpi-ratio', 'kpi-len'].forEach((id) => {
         $(id).textContent = '—';
         $(id).className = 'kpi-v';
       });
       $('espgComplianceBox').innerHTML = '';
+      if ($('espgDrawerSummary')) $('espgDrawerSummary').textContent = '等待计算';
+      if (bowSum) bowSum.textContent = '—';
       renderFinalAdjustedSheet(null);
       $('resultTableBody').innerHTML = '<tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:14px;">请完善测站与控制点参数后计算</td></tr>';
       D.drawTraverse($('traverseCanvas'), null);
+      updateWorkspaceStatusBar();
       return;
     }
 
@@ -1221,11 +1318,13 @@
     $('kpi-fs').className = `kpi-v ${fsCls}`;
     $('kpi-fs-sub').textContent = `P≤${ev.primary.linearTolMm.toFixed(1)}mm · S≤${ev.secondary.linearTolMm.toFixed(1)}mm`;
 
-    // KPI 4: Relative Precision
+    // KPI 4: Relative Precision (evaluated directly against HK ESPG Chapter 3 Primary / Secondary linear limits)
     const ratioStr = Number.isFinite(res.precisionDenom) ? `1 : ${Math.round(res.precisionDenom).toLocaleString()}` : '1 : ∞';
+    const primEqDenom = ev.primary.linearTolMm > 0 ? Math.round(res.totalDistance / (ev.primary.linearTolMm / 1000)) : 0;
+    const secEqDenom = ev.secondary.linearTolMm > 0 ? Math.round(res.totalDistance / (ev.secondary.linearTolMm / 1000)) : 0;
     $('kpi-ratio').textContent = ratioStr;
-    $('kpi-ratio').className = `kpi-v ${res.linearWithinTol ? 'ok' : 'warn'}`;
-    $('kpi-ratio-sub').textContent = `自定义下限 1 : ${Math.round(res.minRatioDenom).toLocaleString()}`;
+    $('kpi-ratio').className = `kpi-v ${fsCls}`;
+    $('kpi-ratio-sub').textContent = `ESPG 等效 P≥1:${primEqDenom.toLocaleString()} · S≥1:${secEqDenom.toLocaleString()}`;
 
     // KPI 5: Total Length & ESPG Grade
     $('kpi-len').textContent = `${res.totalDistance.toFixed(3)} m`;
@@ -1236,6 +1335,10 @@
       : ev.secondary.overallPass
         ? '✓ 符合 ESPG Secondary（未达 Primary）'
         : '✕ 存在超出 ESPG Secondary 项';
+
+    if (bowSum) {
+      bowSum.textContent = `共 ${res.legResults.length} 条导线边 · 总长 ${res.totalDistance.toFixed(3)} m`;
+    }
 
     renderEspgCompliancePanel();
     renderFinalAdjustedSheet(res);
@@ -1268,6 +1371,7 @@
 
     $('resultTableBody').innerHTML = rowsHtml.join('');
     D.drawTraverse($('traverseCanvas'), res);
+    updateWorkspaceStatusBar();
   }
 
   /* ==================== Exports ==================== */
@@ -1494,30 +1598,75 @@
 
   /* ==================== Init ==================== */
   function init() {
+    let activeTab = 'setup';
+
+    function switchTab(tabName) {
+      if (!['setup', 'check', 'result'].includes(tabName)) return;
+      activeTab = tabName;
+      document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
+        const isOn = btn.dataset.tab === tabName;
+        btn.classList.toggle('active', isOn);
+        btn.setAttribute('aria-selected', String(isOn));
+      });
+      document.querySelectorAll('.tab-panel').forEach((panel) => {
+        panel.classList.toggle('active', panel.id === `tabPanel-${tabName}`);
+      });
+      if (tabName === 'result' && lastResult) {
+        requestAnimationFrame(() => D.drawTraverse($('traverseCanvas'), lastResult));
+      }
+    }
+
+    function openMappingDrawer() {
+      $('mappingDrawerBackdrop').classList.remove('hidden');
+      $('mappingDrawer').classList.add('open');
+      $('mappingDrawer').setAttribute('aria-hidden', 'false');
+    }
+
+    function closeMappingDrawer() {
+      $('mappingDrawer').classList.remove('open');
+      $('mappingDrawer').setAttribute('aria-hidden', 'true');
+      $('mappingDrawerBackdrop').classList.add('hidden');
+    }
+
+    function closeAllDropdowns() {
+      document.querySelectorAll('details.menu-dropdown[open]').forEach((d) => {
+        d.removeAttribute('open');
+      });
+    }
+
+    // Tab clicks
+    document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // Mapping drawer open/close
+    $('openMappingDrawerBtn').addEventListener('click', openMappingDrawer);
+    $('closeMappingDrawerBtn').addEventListener('click', closeMappingDrawer);
+    $('mappingDrawerBackdrop').addEventListener('click', closeMappingDrawer);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeMappingDrawer();
+        closeAllDropdowns();
+      }
+    });
+
+    // Auto-close dropdown menus on item click or outside click
+    document.addEventListener('click', (e) => {
+      if (e.target.closest('.menu-item')) {
+        closeAllDropdowns();
+        return;
+      }
+      if (!e.target.closest('details.menu-dropdown')) {
+        closeAllDropdowns();
+      }
+    });
+
     // Theme toggle
     $('themeToggleBtn').addEventListener('click', () => {
       const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
       document.documentElement.setAttribute('data-theme', next);
       $('themeToggleBtn').textContent = next === 'dark' ? '☀' : '◐';
-      if (lastResult) D.drawTraverse($('traverseCanvas'), lastResult);
-    });
-
-    // Collapsible STEP cards & sidebar toggle
-    document.querySelectorAll('.collapsible-card').forEach((card) => {
-      const btn = card.querySelector('[data-collapse-toggle]');
-      const titleTrigger = card.querySelector('.collapsible-trigger');
-      const toggleCard = () => {
-        const collapsed = card.classList.toggle('is-collapsed');
-        if (btn) {
-          btn.setAttribute('aria-expanded', String(!collapsed));
-          btn.textContent = collapsed ? '▸ 展开' : '▾ 收起';
-        }
-        if (!collapsed && card.id === 'step5Card' && lastResult) {
-          D.drawTraverse($('traverseCanvas'), lastResult);
-        }
-      };
-      if (btn) btn.addEventListener('click', (e) => { e.stopPropagation(); toggleCard(); });
-      if (titleTrigger) titleTrigger.addEventListener('click', toggleCard);
+      if (lastResult && activeTab === 'result') D.drawTraverse($('traverseCanvas'), lastResult);
     });
 
     // Mode toggle
@@ -1536,10 +1685,14 @@
           $('ctrl-end-e').value = $('ctrl-start-e').value;
           $('ctrl-end-n').value = $('ctrl-start-n').value;
         }
+        updateAdvControlSummary();
       });
     });
     ['ctrl-end-e', 'ctrl-end-n', 'ctrl-ro-end-e', 'ctrl-ro-end-n'].forEach((id) => {
-      $(id).addEventListener('input', () => autoCalcOrientationFromRO(false));
+      $(id).addEventListener('input', () => {
+        autoCalcOrientationFromRO(false);
+        updateAdvControlSummary();
+      });
     });
 
     // GSI file upload
@@ -1571,9 +1724,30 @@
       }
     });
 
-    // Fixed Point controls
+    // Auto-check when user finishes editing/pasting Fixed Points
+    let lastFpText = '';
+    $('fixedPointsArea').addEventListener('focus', () => {
+      lastFpText = $('fixedPointsArea').value;
+    });
+    $('fixedPointsArea').addEventListener('blur', () => {
+      if ($('fixedPointsArea').value !== lastFpText) {
+        fpAliases = {};
+        runOriginCheck(true);
+      }
+    });
+
+    // Unified Action Bar & Origin Check controls
+    $('runAllBtn').addEventListener('click', () => {
+      if (gsiParsed && gsiParsed.valid) {
+        runOriginCheck(false);
+      } else {
+        runBowditch();
+        showToast('已完成平差重算');
+      }
+    });
     $('runOriginCheckBtn').addEventListener('click', () => runOriginCheck(false));
     $('applyRecommendedRoBtn').addEventListener('click', applyRecommendedRoToTraverse);
+    $('applyRecommendedRoBtn2').addEventListener('click', applyRecommendedRoToTraverse);
     $('exportOriginCsvBtn').addEventListener('click', exportOriginCheckCSV);
     $('clearFpBtn').addEventListener('click', () => {
       $('fixedPointsArea').value = '';
@@ -1585,12 +1759,13 @@
     $('originScaleFactor').addEventListener('change', () => {
       if (gsiParsed) runOriginCheck(true);
     });
-    $('optShowHeightCheck').addEventListener('change', () => {
+
+    // Unified global 2+1 optional height switch
+    $('optGlobalHeight').addEventListener('change', () => {
       renderOriginCheckResults();
-    });
-    $('optTrigRlEstimate').addEventListener('change', () => {
       if (lastResult) renderFinalAdjustedSheet(lastResult);
     });
+
     $('fpMappingBox').addEventListener('change', (e) => {
       const sel = e.target.closest('select[data-fp-alias]');
       if (!sel) return;
@@ -1599,7 +1774,12 @@
     });
 
     // GSI paste panel
-    $('toggleGsiPasteBtn').addEventListener('click', () => $('gsiPastePanel').classList.toggle('hidden'));
+    $('toggleGsiPasteBtn').addEventListener('click', () => {
+      switchTab('setup');
+      const panel = $('gsiPastePanel');
+      panel.classList.remove('hidden');
+      $('gsiPasteArea').focus();
+    });
     $('cancelGsiPasteBtn').addEventListener('click', () => $('gsiPastePanel').classList.add('hidden'));
     $('parseGsiPasteBtn').addEventListener('click', () => {
       loadGsiText($('gsiPasteArea').value);
@@ -1656,13 +1836,15 @@
       rows = [];
       lastResult = null;
       lastEspgEval = null;
-      $('gsiSummaryBox').innerHTML = '';
+      $('gsiSummaryBox').innerHTML =
+        '<div class="notice info" style="margin-top:0;">点击顶部「📂 导入 GSI」或「示范 / 粘贴」载入全站仪原始数据。</div>';
       renderPointMappingSidebar(null);
       $('originCheckResultBox').innerHTML =
-        '<div class="notice info">导入 GSI 后，在上方粘贴已知 Fixed Point 坐标即可执行 ESPG Origin Check。</div>';
+        '<div class="notice info">导入 GSI 并输入已知固定点后，自动检核起闭夹角、方位角差、边长误差及相邻测站往返平距差。</div>';
       $('solveMsgBox').innerHTML = '';
       renderStationTable();
       renderResults(null);
+      updateAdvControlSummary();
     });
 
     // Station table edits & actions
@@ -1740,8 +1922,15 @@
       }
     });
 
-    $('runBowditchBtn').addEventListener('click', runBowditch);
-    $('coord-decimals').addEventListener('change', () => lastResult && renderResults(lastResult));
+    $('runBowditchBtn').addEventListener('click', () => {
+      runBowditch();
+      showToast('已按新参数重新平差');
+    });
+    $('coord-decimals').addEventListener('change', () => {
+      updateAdvControlSummary();
+      if (lastResult) renderResults(lastResult);
+    });
+    $('exportQuickBtn').addEventListener('click', exportCustomCoords);
     $('exportFinalSheetBtn').addEventListener('click', exportFinalSheetCSV);
     $('exportCustomCoordsBtn').addEventListener('click', exportCustomCoords);
     $('exportReportCsvBtn').addEventListener('click', exportBowditchCSV);
@@ -1751,9 +1940,11 @@
     $('diagZoomInBtn').addEventListener('click', () => D.zoomBy($('traverseCanvas'), 1.25));
     $('diagZoomOutBtn').addEventListener('click', () => D.zoomBy($('traverseCanvas'), 0.8));
     $('diagResetBtn').addEventListener('click', () => D.resetView($('traverseCanvas')));
-    window.addEventListener('resize', () => lastResult && D.drawTraverse($('traverseCanvas'), lastResult));
+    window.addEventListener('resize', () => {
+      if (lastResult && activeTab === 'result') D.drawTraverse($('traverseCanvas'), lastResult);
+    });
 
-    // Preload real Leica TS10 GSI-8 sample + HK1980 Fixed Points on open so Origin Check & ESPG dual-grade panel show live immediately
+    // Preload real Leica TS10 GSI-8 sample + HK1980 Fixed Points on open
     loadGsiText(SAMPLES.ts10Real.text, SAMPLES.ts10Real.mode, SAMPLES.ts10Real.fixedPointsText);
 
     // Service Worker registration + smooth update banner
