@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#091728" />
-  <title>Traverse Pro — Leica GSI &amp; Bowditch 导线平差工具箱</title>
+  <title>Traverse Pro — Leica TS10 GSI &amp; 香港 ESPG 导线平差工具箱</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="stylesheet" href="./css/style.css" />
@@ -16,9 +16,9 @@
       <div>
         <div class="brand-title">
           <span>Traverse Pro 导线平差</span>
-          <span class="brand-ver">v1.0</span>
+          <span class="brand-ver">v1.1</span>
         </div>
-        <div class="brand-sub">Leica GSI-8/16 多测回归算 · Bowditch (Compass Rule) 平面平差</div>
+        <div class="brand-sub">Leica TS10 GSI-8/16 · 香港 ESPG 第3章双级检核 · Bowditch 平面平差</div>
       </div>
     </div>
     <div class="header-actions">
@@ -38,9 +38,10 @@
       <div class="card-head">
         <div class="card-title">
           <span class="step-badge">STEP 1</span>
-          <span>导入 Leica 全站仪 GSI 观测数据（自动识别单盘 / 单测回 / 多测回）</span>
+          <span>导入 Leica 全站仪 GSI 观测数据（TS10 GSI-8 / 标准 GSI-16）</span>
         </div>
         <div class="btn-row">
+          <button class="btn btn-sm btn-amber" id="sampleTs10Btn">示范：Leica TS10 GSI-8 (含 Fixed Point)</button>
           <button class="btn btn-sm" id="sampleLink2Btn">示范：附合导线 (2测回 GSI-16)</button>
           <button class="btn btn-sm" id="sampleLoop1Btn">示范：闭合导线 (1测回 GSI-8)</button>
           <button class="btn btn-sm" id="sampleSingleFlBtn">示范：快速导线 (单盘FL)</button>
@@ -59,8 +60,8 @@
 
       <div id="gsiPastePanel" class="hidden" style="margin-top:10px;">
         <div class="field">
-          <label>粘贴 Leica GSI-8 或 GSI-16 文本内容（支持 WI 11/21/22/31/32/41/81-88）</label>
-          <textarea class="textarea mono" id="gsiPasteArea" placeholder="*110001+0000000000000ST1 84..10+0000000843000000 85..10+0000000832000000 ..."></textarea>
+          <label>粘贴 Leica GSI-8 或 GSI-16 文本内容（支持 TS10 WI 11/21/22/31/32/41-47/71/81-88）</label>
+          <textarea class="textarea mono" id="gsiPasteArea" placeholder="410001+00000030 42....+20261012 ... 47....+TS10 I 1"></textarea>
         </div>
         <div class="btn-row" style="margin-top:7px;">
           <button class="btn btn-primary btn-sm" id="parseGsiPasteBtn">解析 GSI 并归算测站</button>
@@ -71,12 +72,54 @@
       <div id="gsiSummaryBox"></div>
     </section>
 
-    <!-- STEP 2: Station & Multi-Set Reduction Table -->
-    <section class="card">
+    <!-- STEP 2: Fixed Point Origin Check (HK ESPG Chapter 3 §3.5) -->
+    <section class="card" id="originCheckSection">
       <div class="card-head">
         <div class="card-title">
           <span class="step-badge">STEP 2</span>
-          <span>测站归算与测回检核表（盘左/盘右 · 2C · 测回较差 · 往返边长）</span>
+          <span>Fixed Point 固定点起闭检核（Origin Check · 香港 ESPG 第 3 章 §3.5）</span>
+        </div>
+        <div class="btn-row">
+          <label class="btn btn-sm" style="cursor:pointer;">
+            📄 导入固定点 CSV/TXT
+            <input type="file" id="fpFileInput" accept=".csv,.txt,.tsv,text/plain" class="hidden" />
+          </label>
+          <button class="btn btn-sm" id="exportOriginCsvBtn">导出 Origin Check CSV</button>
+        </div>
+      </div>
+
+      <div class="fp-input-grid">
+        <div class="field">
+          <label>已知固定点列表（格式：<code>P  E  N  RL</code>，支持 Tab / 空格 / 逗号分隔，RL 可选）</label>
+          <textarea class="textarea mono" id="fixedPointsArea" style="min-height:92px;" placeholder="WF71&#9;843230.480&#9;832268.170&#9;12.251&#10;WF72&#9;843178.423&#9;832273.915&#9;9.722&#10;WF73&#9;843114.927&#9;832263.004&#9;9.036"></textarea>
+        </div>
+        <div class="fp-controls">
+          <div class="field">
+            <label>网格比例因子 Scale Factor（默认 1.000000）</label>
+            <input class="input mono" id="originScaleFactor" inputmode="decimal" value="1.000000" />
+          </div>
+          <div class="btn-row" style="margin-top:8px;">
+            <button class="btn btn-primary" id="runOriginCheckBtn" style="flex:1;">🔍 执行固定点检核</button>
+          </div>
+          <div class="btn-row" style="margin-top:6px;">
+            <button class="btn btn-amber btn-sm" id="applyRecommendedRoBtn" style="flex:1;" title="按平距检核最稳健的长边自动选定首尾 RO 并同步固定点坐标至平差表">✓ 采用推荐 RO 同步导线</button>
+            <button class="btn btn-sm" id="clearFpBtn">清空</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="fpMappingBox"></div>
+      <div id="originCheckResultBox">
+        <div class="notice info">导入 GSI 后，在上方粘贴已知 Fixed Point 坐标（<code>P E N RL</code>），即可在导线平差前自动检验起算站（Start Setup）与闭合站（End Setup）的计算夹角与观测夹角误差、平距误差及高差误差，并同步判定是否符合 <b>ESPG Primary / Secondary</b> 限差。</div>
+      </div>
+    </section>
+
+    <!-- STEP 3: Station & Multi-Set Reduction Table -->
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title">
+          <span class="step-badge">STEP 3</span>
+          <span>测站归算与外业测回检核表（ESPG §3.5.1 · 盘左/盘右 · 2C · 测回较差 · 往返边长）</span>
         </div>
         <span style="font-size:11.5px; color:var(--text-muted);" id="stationCountHint">尚未导入测站</span>
       </div>
@@ -93,7 +136,7 @@
               <th>右角 (DD.MMSS / DMS)</th>
               <th>2C / 测回差</th>
               <th>平距 (m)</th>
-              <th>往返差</th>
+              <th>往返差 / 测距差</th>
               <th>仅定向</th>
               <th>操作</th>
             </tr>
@@ -105,11 +148,11 @@
       </div>
     </section>
 
-    <!-- STEP 3: Traverse Type & Known Control Points -->
+    <!-- STEP 4: Traverse Type & Known Control Points -->
     <section class="card">
       <div class="card-head">
         <div class="card-title">
-          <span class="step-badge">STEP 3</span>
+          <span class="step-badge">STEP 4</span>
           <span>导线类型与已知控制点（Bowditch 平差参数）</span>
         </div>
         <div class="seg-group" id="traverseModeGroup">
@@ -125,11 +168,11 @@
           <div class="grid-3">
             <div class="field">
               <label>起算站 E (Easting)</label>
-              <input class="input mono" id="ctrl-start-e" inputmode="decimal" placeholder="例如 843000.000" />
+              <input class="input mono" id="ctrl-start-e" inputmode="decimal" placeholder="例如 843178.423" />
             </div>
             <div class="field">
               <label>起算站 N (Northing)</label>
-              <input class="input mono" id="ctrl-start-n" inputmode="decimal" placeholder="例如 832000.000" />
+              <input class="input mono" id="ctrl-start-n" inputmode="decimal" placeholder="例如 832273.915" />
             </div>
             <div class="field">
               <label>起始后视方位角 (DD.MMSS)</label>
@@ -180,11 +223,11 @@
 
       <div class="grid-4" style="margin-top:10px; align-items:end;">
         <div class="field">
-          <label>角度闭合限差系数 c（±c″√n）</label>
+          <label>自定义角度限差系数 c（±c″√n）</label>
           <input class="input mono" id="tol-angle-c" inputmode="decimal" value="20" />
         </div>
         <div class="field">
-          <label>相对闭合差最低精度（1 : N）</label>
+          <label>自定义相对精度下限（1 : N）</label>
           <input class="input mono" id="tol-ratio-n" inputmode="decimal" value="10000" />
         </div>
         <div class="field">
@@ -199,12 +242,12 @@
       <div id="solveMsgBox"></div>
     </section>
 
-    <!-- STEP 4: Bowditch Results & CAD Diagram -->
+    <!-- STEP 5: Bowditch Results, HK ESPG Dual-Grade Compliance & CAD Diagram -->
     <section class="card">
       <div class="card-head">
         <div class="card-title">
-          <span class="step-badge">STEP 4</span>
-          <span>Bowditch 导线平差成果与 CAD 示意图</span>
+          <span class="step-badge">STEP 5</span>
+          <span>Bowditch 平差成果 · 香港 ESPG 双级限差评定与 CAD 示意图</span>
         </div>
         <div class="btn-row">
           <button class="btn btn-sm" id="exportReportCsvBtn">导出平差表 CSV</button>
@@ -235,11 +278,14 @@
           <div class="kpi-sub" id="kpi-ratio-sub">—</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-k">导线总长 / 结论</div>
+          <div class="kpi-k">导线总长 / ESPG 结论</div>
           <div class="kpi-v" id="kpi-len">—</div>
           <div class="kpi-sub" id="kpi-status-sub">—</div>
         </div>
       </div>
+
+      <!-- HK ESPG Chapter 3 Dual-Grade Compliance Matrix -->
+      <div id="espgComplianceBox" style="margin-bottom:12px;"></div>
 
       <div class="split-results">
         <div>
@@ -285,6 +331,7 @@
 
   <script src="./js/bowditch.js"></script>
   <script src="./js/gsi.js"></script>
+  <script src="./js/origin-check.js"></script>
   <script src="./js/diagram.js"></script>
   <script src="./js/app.js"></script>
 </body>

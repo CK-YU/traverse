@@ -377,6 +377,40 @@
       }
     }
 
+    // Hong Kong ESPG (2025) Chapter 3 §3.3.3 Dual-Grade Bowditch Closure Evaluation
+    const linearMisclosureMm = linearMisclosure * 1000;
+    const fBetaAbs = hasAngularClosure ? Math.abs(angularMisclosureSec) : 0;
+
+    const espgPrimaryAngleTolSec = 10 * Math.sqrt(Math.max(1, angleCount));
+    const espgPrimaryLinearTolMm = 5 + totalDistance / 15;
+    const espgPrimary = {
+      angleTolSec: espgPrimaryAngleTolSec,
+      anglePass: !hasAngularClosure || fBetaAbs <= espgPrimaryAngleTolSec + 1e-6,
+      linearTolMm: espgPrimaryLinearTolMm,
+      linearPass: linearMisclosureMm <= espgPrimaryLinearTolMm + 1e-6,
+      maxLengthM: 2500,
+      lengthPass: totalDistance <= 2500 + 1e-6,
+      maxStations: 8,
+      stationPass: angleCount <= 8
+    };
+    espgPrimary.pass =
+      espgPrimary.anglePass && espgPrimary.linearPass && espgPrimary.lengthPass && espgPrimary.stationPass;
+
+    const espgSecondaryAngleTolSec = 20 * Math.sqrt(Math.max(1, angleCount));
+    const espgSecondaryLinearTolMm = 10 + (2 * totalDistance) / 15;
+    const espgSecondary = {
+      angleTolSec: espgSecondaryAngleTolSec,
+      anglePass: !hasAngularClosure || fBetaAbs <= espgSecondaryAngleTolSec + 1e-6,
+      linearTolMm: espgSecondaryLinearTolMm,
+      linearPass: linearMisclosureMm <= espgSecondaryLinearTolMm + 1e-6,
+      maxLengthM: 1000,
+      lengthPass: totalDistance <= 1000 + 1e-6,
+      maxStations: 15,
+      stationPass: angleCount <= 15
+    };
+    espgSecondary.pass =
+      espgSecondary.anglePass && espgSecondary.linearPass && espgSecondary.lengthPass && espgSecondary.stationPass;
+
     return {
       valid: true,
       method: 'Bowditch (Compass Rule)',
@@ -401,11 +435,17 @@
       misclosureE,
       misclosureN,
       linearMisclosure,
+      linearMisclosureMm,
       misclosureBearingDeg,
       precisionDenom,
       minRatioDenom,
       linearWithinTol,
       overallPass: (!hasAngularClosure || angleWithinTol) && linearWithinTol,
+      espg: {
+        primary: espgPrimary,
+        secondary: espgSecondary,
+        achievedGrade: espgPrimary.pass ? 'Primary' : espgSecondary.pass ? 'Secondary' : 'Fail'
+      },
       setupResults,
       legResults,
       adjustedStations,

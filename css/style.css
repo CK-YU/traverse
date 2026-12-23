@@ -510,4 +510,111 @@ tr:last-child td { border-bottom: none; }
 
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+/* ==================== Fixed Point Origin Check & ESPG Dual-Grade Panel ==================== */
+.fp-input-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  align-items: start;
+}
+
+@media (min-width: 780px) {
+  .fp-input-grid { grid-template-columns: 1.6fr 1fr; }
+}
+
+.fp-controls {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 10px;
+}
+
+.mapping-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 9px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+}
+
+.mapping-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.espg-summary-bar {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+@media (min-width: 720px) {
+  .espg-summary-bar { grid-template-columns: 1fr 1fr; }
+}
+
+.espg-grade-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.espg-grade-card.pass {
+  border-color: rgba(52, 211, 153, 0.48);
+  background: rgba(52, 211, 153, 0.08);
+}
+
+.espg-grade-card.fail {
+  border-color: rgba(251, 113, 133, 0.45);
+  background: rgba(251, 113, 133, 0.08);
+}
+
+.espg-grade-title {
+  font-weight: 800;
+  font-size: 12.5px;
+}
+
+.espg-grade-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.espg-matrix-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+}
+
+.sub-section-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--amber);
+  margin-top: 11px;
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .hidden { display: none !important; }

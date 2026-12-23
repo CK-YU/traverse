@@ -1,4 +1,4 @@
-const CACHE_NAME = 'traverse-pro-pwa-v1.0.0';
+const CACHE_NAME = 'traverse-pro-pwa-v1.1.0';
 const ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const ASSETS = [
   './css/style.css',
   './js/bowditch.js',
   './js/gsi.js',
+  './js/origin-check.js',
   './js/diagram.js',
   './js/app.js',
   './icons/icon.svg'

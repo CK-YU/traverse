@@ -1,0 +1,131 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+function loadEngines() {
+  const ctx = {};
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'bowditch.js'), 'utf8'), ctx);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'gsi.js'), 'utf8'), ctx);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'origin-check.js'), 'utf8'), ctx);
+  return { B: ctx.BowditchEngine, G: ctx.LeicaGsi, E: ctx.EspgControl };
+}
+
+const { B, G, E } = loadEngines();
+
+const REAL_FP_TEXT = [
+  'P\tE\tN\tRL',
+  'WF71\t843230.480\t832268.170\t12.251',
+  'WF72\t843178.423\t832273.915\t9.722',
+  'WF73\t843114.927\t832263.004\t9.036',
+  'WF106\t842977.018\t832154.378\t12.810',
+  'C7N104\t843003.239\t832257.471\t10.048',
+  'C7N105\t843001.461\t832225.552\t10.832'
+].join('\n');
+
+test('Parses P E N RL Fixed Point table and resolves suffix aliases (N105 -> C7N105, N104 -> C7N104)', () => {
+  const fps = E.parseFixedPointsText(REAL_FP_TEXT);
+  assert.equal(fps.length, 6);
+  assert.equal(fps[0].name, 'WF71');
+  assert.ok(Math.abs(fps[0].rl - 12.251) < 1e-9);
+
+  const exact = E.matchFixedPointName('WF72', fps);
+  assert.equal(exact.fp.name, 'WF72');
+  assert.equal(exact.matchType, 'exact');
+
+  const suffix5 = E.matchFixedPointName('N105', fps);
+  assert.equal(suffix5.fp.name, 'C7N105');
+  assert.equal(suffix5.matchType, 'suffix');
+
+  const suffix4 = E.matchFixedPointName('N104', fps);
+  assert.equal(suffix4.fp.name, 'C7N104');
+  assert.equal(suffix4.matchType, 'suffix');
+});
+
+test('Evaluates HK ESPG (2025) Chapter 3 Origin Check & Traverse Dual-Grade compliance on real TS10 GSI-8 sample', () => {
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
+  const m = appSrc.match(/ts10Real:\s*\{[\s\S]*?text:\s*\[([\s\S]*?)\]\.join\('\\n'\)/);
+  assert.ok(m, 'SAMPLES.ts10Real block must exist in js/app.js');
+  const gsiLines = m[1]
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("'"))
+    .map((l) => l.replace(/^'/, '').replace(/',?$/, ''));
+  assert.equal(gsiLines.length, 59);
+
+  const parsed = G.parseGsiText(gsiLines.join('\n'));
+  assert.equal(parsed.valid, true);
+  assert.equal(parsed.stationBlocks.length, 5);
+  assert.equal(parsed.orientationCheckCount, 5);
+
+  const fps = E.parseFixedPointsText(REAL_FP_TEXT);
+  const origin = E.evaluateOriginChecks(parsed, fps);
+  assert.equal(origin.valid, true);
+  assert.equal(origin.checks.length, 2);
+
+  // Start Setup: WF72 observing WF71 & WF73 -> included angle diff ≈ -16.2"
+  const startChk = origin.checks[0];
+  assert.equal(startChk.role, 'start');
+  assert.equal(startChk.fpStation, 'WF72');
+  assert.ok(Math.abs(startChk.angleChecks[0].angleDiffSec + 16.2) < 0.2);
+  assert.equal(startChk.angleChecks[0].primaryAnglePass, false); // exceeds ±5"
+  assert.equal(startChk.angleChecks[0].secondaryAnglePass, true); // within ±60" (<100m)
+  assert.equal(startChk.recommendedRo.fpName, 'WF73');
+
+  // End Setup: C7N105 (GSI: N105) observing C7N104 (N104) & WF106 -> included angle diff ≈ -20.1"
+  const endChk = origin.checks[1];
+  assert.equal(endChk.role, 'end');
+  assert.equal(endChk.fpStation, 'C7N105');
+  assert.ok(Math.abs(endChk.angleChecks[0].angleDiffSec + 20.1) < 0.2);
+  assert.equal(endChk.angleChecks[0].primaryAnglePass, false); // exceeds ±5"
+  assert.equal(endChk.angleChecks[0].secondaryAnglePass, true); // within ±60" (<100m)
+  assert.equal(endChk.recommendedRo.fpName, 'WF106');
+
+  // Overall Origin Check: Fails Primary, Passes Secondary
+  assert.equal(origin.overallPrimaryPass, false);
+  assert.equal(origin.overallSecondaryPass, true);
+  assert.equal(origin.achievedGrade, 'Secondary');
+
+  // Now run Bowditch using recommended ROs (WF73 at Start, WF106 at End)
+  const overrides = {
+    [parsed.stationBlocks[0].id]: { bs: 'WF73', fs: 'WF182' },
+    [parsed.stationBlocks[4].id]: { bs: 'WF184', fs: 'WF106' }
+  };
+  const built = G.buildTraverseFromGsi(parsed, overrides);
+  const fpMap = new Map(fps.map((p) => [p.name, p]));
+  const bowditchRes = B.solveBowditchTraverse({
+    mode: 'link',
+    startPoint: fpMap.get('WF72'),
+    endPoint: fpMap.get('C7N105'),
+    startBsBearingDeg: B.bearingBetween(fpMap.get('WF72'), fpMap.get('WF73')),
+    closingBearingDeg: B.bearingBetween(fpMap.get('C7N105'), fpMap.get('WF106')),
+    setups: built.stations.map((st, idx) => ({
+      station: st.station,
+      bs: st.bs,
+      fs: st.fs,
+      angleDeg: st.meanAngleDeg,
+      distToFs: idx === built.stations.length - 1 ? null : st.legDist,
+      isClosingOrientation: idx === built.stations.length - 1
+    }))
+  });
+
+  assert.equal(bowditchRes.valid, true);
+  assert.ok(Math.abs(bowditchRes.angularMisclosureSec - 7.8) < 0.5);
+  assert.ok(bowditchRes.linearMisclosureMm < 12); // ~10.9 mm
+  // Bowditch closure itself passes BOTH Primary (5+184/15=17.3mm, 10√5=22.4") and Secondary
+  assert.equal(bowditchRes.espg.primary.pass, true);
+  assert.equal(bowditchRes.espg.secondary.pass, true);
+
+  // Combined ESPG evaluation including Origin Check -> Primary FAIL (due to Origin Check), Secondary PASS
+  const fullEval = E.evaluateTraverseEspg(bowditchRes, built.stations, origin);
+  assert.equal(fullEval.primary.closurePass, true);
+  assert.equal(fullEval.primary.originPass, false);
+  assert.equal(fullEval.primary.overallPass, false);
+  assert.equal(fullEval.secondary.overallPass, true);
+  assert.equal(fullEval.achievedGrade, 'Secondary');
+});
