@@ -189,6 +189,8 @@
       bs: String(s.bs || '').trim(),
       fs: String(s.fs || '').trim(),
       angleDeg: Number(s.angleDeg),
+      bsHzDeg: isFiniteNum(Number(s.bsHzDeg)) && s.bsHzDeg !== null && s.bsHzDeg !== '' ? normalizeDeg(Number(s.bsHzDeg)) : null,
+      fsHzDeg: isFiniteNum(Number(s.fsHzDeg)) && s.fsHzDeg !== null && s.fsHzDeg !== '' ? normalizeDeg(Number(s.fsHzDeg)) : null,
       distToFs: s.distToFs === null || s.distToFs === undefined || s.distToFs === '' ? null : Number(s.distToFs),
       isClosingOrientation: Boolean(s.isClosingOrientation)
     }));
@@ -202,11 +204,17 @@
       }
     }
 
-    // Step 1: Forward unadjusted bearing propagation
+    // Step 1: Forward unadjusted bearing propagation (with per-station back bearing & ORN Corr)
     const unadjBearings = [];
+    const backOrientedBearings = [];
+    const ornCorrs = [];
     let currentBackBearing = normalizeDeg(startBsBearingDeg);
     for (let i = 0; i < normalizedSetups.length; i++) {
       const s = normalizedSetups[i];
+      const bsRead = isFiniteNum(s.bsHzDeg) ? s.bsHzDeg : 0;
+      const ornCorr = wrapSigned180(currentBackBearing - bsRead);
+      backOrientedBearings.push(currentBackBearing);
+      ornCorrs.push(ornCorr);
       const outBrg = normalizeDeg(currentBackBearing + s.angleDeg);
       unadjBearings.push(outBrg);
       currentBackBearing = normalizeDeg(outBrg + 180);
@@ -341,6 +349,7 @@
 
       return {
         ...leg,
+        weight,
         corrE,
         corrN,
         adjDE,
@@ -354,15 +363,30 @@
       };
     });
 
-    // Station angle summary table
-    const setupResults = normalizedSetups.map((s, i) => ({
-      ...s,
-      obsAngleDeg: s.angleDeg,
-      angleCorrSec: angleCorrPerStnDeg * 3600,
-      adjAngleDeg: adjAngles[i],
-      unadjBearingDeg: unadjBearings[i],
-      adjBearingDeg: adjBearings[i]
-    }));
+    const sumCorrE = legResults.reduce((acc, l) => acc + l.corrE, 0);
+    const sumCorrN = legResults.reduce((acc, l) => acc + l.corrN, 0);
+    const sumAdjDE = legResults.reduce((acc, l) => acc + l.adjDE, 0);
+    const sumAdjDN = legResults.reduce((acc, l) => acc + l.adjDN, 0);
+
+    // Station angle & bearing-sheet summary table
+    const setupResults = normalizedSetups.map((s, i) => {
+      const bsRead = isFiniteNum(s.bsHzDeg) ? s.bsHzDeg : 0;
+      const fsRead = isFiniteNum(s.fsHzDeg) ? s.fsHzDeg : normalizeDeg(bsRead + s.angleDeg);
+      const stepCorrSec = angleCorrPerStnDeg * 3600;
+      return {
+        ...s,
+        bsHzDeg: bsRead,
+        fsHzDeg: fsRead,
+        backOrientedBrgDeg: backOrientedBearings[i],
+        ornCorrDeg: ornCorrs[i],
+        obsAngleDeg: s.angleDeg,
+        angleCorrSec: stepCorrSec,
+        cumAngleCorrSec: stepCorrSec * (i + 1),
+        adjAngleDeg: adjAngles[i],
+        unadjBearingDeg: unadjBearings[i],
+        adjBearingDeg: adjBearings[i]
+      };
+    });
 
     // Unique adjusted points (unknown stations + start/end)
     const uniquePointsMap = new Map();
@@ -425,6 +449,7 @@
       angularMisclosureDeg,
       angularMisclosureSec,
       angleCorrPerStnSec: angleCorrPerStnDeg * 3600,
+      totalAngleCorrSec: hasAngularClosure ? -angularMisclosureSec : 0,
       angleToleranceSec,
       angleWithinTol,
       totalDistance,
@@ -434,6 +459,10 @@
       expectedDN,
       misclosureE,
       misclosureN,
+      sumCorrE,
+      sumCorrN,
+      sumAdjDE,
+      sumAdjDN,
       linearMisclosure,
       linearMisclosureMm,
       misclosureBearingDeg,

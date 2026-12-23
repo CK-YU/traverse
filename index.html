@@ -17,7 +17,7 @@
       <div>
         <div class="brand-title">
           <span>Traverse Pro</span>
-          <span class="brand-ver">v1.5</span>
+          <span class="brand-ver">v1.6</span>
         </div>
         <div class="brand-sub">Leica TS10 GSI-8/16 · 香港 ESPG 第3章双级检核 · 2+1 平面导线平差</div>
       </div>
@@ -291,30 +291,30 @@
 
     <!-- ==================== TAB 3: FINAL RESULTS & DIAGRAM ==================== -->
     <section class="tab-panel" id="tabPanel-result" role="tabpanel">
-      <!-- Top KPI Strip -->
+      <!-- Top KPI Strip (clickable to jump & expand calculation process) -->
       <div class="kpi-grid" id="kpiGrid">
-        <div class="kpi-card">
-          <div class="kpi-k">角度闭合差 fβ</div>
+        <div class="kpi-card kpi-clickable" data-jump-drawer="angularCalcDrawer" title="点击展开 Angular Misclosure 计算过程">
+          <div class="kpi-k">角度闭合差 fβ <span class="kpi-jump-hint">过程 ▾</span></div>
           <div class="kpi-v" id="kpi-ang">—</div>
           <div class="kpi-sub" id="kpi-ang-sub">等待计算</div>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-k">坐标闭合差 fE / fN</div>
+        <div class="kpi-card kpi-clickable" data-jump-drawer="linearCalcDrawer" title="点击展开 Linear Misclosure 逐边分权过程">
+          <div class="kpi-k">坐标闭合差 fE / fN <span class="kpi-jump-hint">过程 ▾</span></div>
           <div class="kpi-v" id="kpi-en">—</div>
           <div class="kpi-sub" id="kpi-en-sub">—</div>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-k">全长闭合差 fs</div>
+        <div class="kpi-card kpi-clickable" data-jump-drawer="linearCalcDrawer" title="点击展开 Linear Misclosure 逐边分权过程">
+          <div class="kpi-k">全长闭合差 fs <span class="kpi-jump-hint">过程 ▾</span></div>
           <div class="kpi-v" id="kpi-fs">—</div>
           <div class="kpi-sub" id="kpi-fs-sub">—</div>
         </div>
-        <div class="kpi-card">
+        <div class="kpi-card kpi-clickable" data-jump-drawer="linearCalcDrawer" title="点击展开 Linear Misclosure 逐边分权过程">
           <div class="kpi-k">相对闭合精度</div>
           <div class="kpi-v" id="kpi-ratio">—</div>
           <div class="kpi-sub" id="kpi-ratio-sub">—</div>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-k">导线总长 / ESPG 结论</div>
+        <div class="kpi-card kpi-clickable" data-jump-drawer="espgDetailDrawer" title="点击展开 ESPG 第 3 章合规矩阵">
+          <div class="kpi-k">导线总长 / ESPG 结论 <span class="kpi-jump-hint">矩阵 ▾</span></div>
           <div class="kpi-v" id="kpi-len">—</div>
           <div class="kpi-sub" id="kpi-status-sub">—</div>
         </div>
@@ -394,7 +394,77 @@
         </div>
       </div>
 
-      <!-- Collapsed-by-default Secondary Detail Drawers -->
+      <!-- Calculation Process Drawer 1: Angular Misclosure (HK Bearing Sheet Format) -->
+      <details class="adv-drawer" id="angularCalcDrawer">
+        <summary class="adv-summary">
+          <div class="adv-summary-left">
+            <span class="adv-arrow">▸</span>
+            <span class="adv-title">Angular Misclosure 计算过程（Bearing Sheet · 逐站定向与等权改正）</span>
+            <span class="adv-meta mono" id="angularDrawerSummary">—</span>
+          </div>
+          <span class="adv-hint">展开计算过程</span>
+        </summary>
+        <div class="adv-body">
+          <div class="table-wrap" style="margin-top:0;">
+            <table class="bearing-sheet-table">
+              <thead>
+                <tr>
+                  <th>From</th>
+                  <th>To</th>
+                  <th>Hor Reading</th>
+                  <th>ORN Corr</th>
+                  <th>Oriented Brg</th>
+                  <th>Adj (″)</th>
+                  <th>FixBrg/Adj</th>
+                </tr>
+              </thead>
+              <tbody id="angularCalcBody">
+                <tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:14px;">请先执行平差计算</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="angularFormulaBox"></div>
+        </div>
+      </details>
+
+      <!-- Calculation Process Drawer 2: Linear Misclosure (Classic HK Bowditch Staggered Sheet + Highlighted Corrections) -->
+      <details class="adv-drawer" id="linearCalcDrawer">
+        <summary class="adv-summary">
+          <div class="adv-summary-left">
+            <span class="adv-arrow">▸</span>
+            <span class="adv-title">Linear Misclosure 计算过程（TRAVERSE BY BOWDITCH'S RULE · 分权改正与总和）</span>
+            <span class="adv-meta mono" id="linearDrawerSummary">—</span>
+          </div>
+          <span class="adv-hint">展开计算过程</span>
+        </summary>
+        <div class="adv-body">
+          <div class="bowditch-sheet-head">
+            <span class="mono" style="font-weight:800; letter-spacing:0.4px;">TRAVERSE BY BOWDITCH'S RULE</span>
+            <button type="button" class="btn btn-sm" id="copyLinearReportBtn" title="复制纯文本 TRAVERSE BY BOWDITCH'S RULE 报告">📋 复制文本报告</button>
+          </div>
+          <div class="table-wrap" style="margin-top:4px;">
+            <table class="staggered-table bowditch-sheet-table">
+              <thead>
+                <tr>
+                  <th>STATION</th>
+                  <th>BEARING</th>
+                  <th>DISTANCE</th>
+                  <th>EASTING</th>
+                  <th>NORTHING</th>
+                  <th style="color:var(--amber);">vE / vN (mm)</th>
+                  <th>MARK</th>
+                </tr>
+              </thead>
+              <tbody id="resultTableBody">
+                <tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:14px;">请先执行平差计算</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="linearFormulaBox"></div>
+        </div>
+      </details>
+
+      <!-- Secondary Detail Drawer 3: ESPG Chapter 3 Compliance Matrix -->
       <details class="adv-drawer" id="espgDetailDrawer">
         <summary class="adv-summary">
           <div class="adv-summary-left">
@@ -405,39 +475,6 @@
           <span class="adv-hint">展开明细</span>
         </summary>
         <div class="adv-body" id="espgComplianceBox"></div>
-      </details>
-
-      <details class="adv-drawer" id="bowditchDetailDrawer">
-        <summary class="adv-summary">
-          <div class="adv-summary-left">
-            <span class="adv-arrow">▸</span>
-            <span class="adv-title">Bowditch 逐边改正计算明细表（ΔE / ΔN / vE / vN）</span>
-            <span class="adv-meta" id="bowditchDrawerSummary">—</span>
-          </div>
-          <span class="adv-hint">展开明细</span>
-        </summary>
-        <div class="adv-body">
-          <div class="table-wrap" style="margin-top:0;">
-            <table>
-              <thead>
-                <tr>
-                  <th>导线边</th>
-                  <th>改正方位角</th>
-                  <th>平距 (m)</th>
-                  <th>ΔE (m)</th>
-                  <th>ΔN (m)</th>
-                  <th>vE (mm)</th>
-                  <th>vN (mm)</th>
-                  <th>平差后 E</th>
-                  <th>平差后 N</th>
-                </tr>
-              </thead>
-              <tbody id="resultTableBody">
-                <tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:14px;">请先执行平差计算</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
       </details>
     </section>
   </div>

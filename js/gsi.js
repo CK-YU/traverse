@@ -852,6 +852,8 @@
       flFrSetCount: flFrCount,
       sets,
       meanAngleDeg,
+      bsMeanHzDeg: bsReduced.meanHzDeg,
+      fsMeanHzDeg: fsReduced.meanHzDeg,
       meanDistBS,
       meanDistFS,
       bsHdSpreadMm: bsReduced.hdSpreadMm,

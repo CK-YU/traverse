@@ -103,3 +103,42 @@ test('Rejects invalid inputs cleanly', () => {
   });
   assert.equal(bad.valid, false);
 });
+
+test('Exposes Angular Bearing Sheet (ORN Corr, cumulative Adj) and Linear Bowditch weights & sum checks', () => {
+  // 4-setup link traverse with non-zero raw Hor Readings (bsHzDeg / fsHzDeg)
+  const eps = 3 / 3600; // +3" per station -> fβ = +12", Adj per station = -3", cumAdj = -3", -6", -9", -12"
+  const res = B.solveBowditchTraverse({
+    mode: 'link',
+    startPoint: { e: 0, n: 0 },
+    endPoint: { e: 200, n: 100 },
+    startBsBearingDeg: 0,
+    closingBearingDeg: 0,
+    setups: [
+      { station: 'ST1', bs: 'RO1', fs: 'T1', angleDeg: 90 + eps, bsHzDeg: 10, fsHzDeg: 100 + eps, distToFs: 100.008 },
+      { station: 'T1', bs: 'ST1', fs: 'T2', angleDeg: 90 + eps, bsHzDeg: 20, fsHzDeg: 110 + eps, distToFs: 100.000 },
+      { station: 'T2', bs: 'T1', fs: 'ST2', angleDeg: 270 + eps, bsHzDeg: 30, fsHzDeg: 300 + eps, distToFs: 100.000 },
+      { station: 'ST2', bs: 'T2', fs: 'RO2', angleDeg: 90 + eps, bsHzDeg: 40, fsHzDeg: 130 + eps, distToFs: null, isClosingOrientation: true }
+    ]
+  });
+
+  assert.equal(res.valid, true);
+  // Angular process checks
+  assert.ok(Math.abs(res.angularMisclosureSec - 12) < 1e-6);
+  assert.ok(Math.abs(res.totalAngleCorrSec + 12) < 1e-6);
+  // Setup 0: backOriented=0°, bsHz=10° -> ORN Corr = -10°
+  assert.ok(Math.abs(res.setupResults[0].ornCorrDeg + 10) < 1e-6);
+  // Cumulative Adj per station: -3", -6", -9", -12"
+  assert.ok(Math.abs(res.setupResults[0].cumAngleCorrSec + 3) < 1e-6);
+  assert.ok(Math.abs(res.setupResults[1].cumAngleCorrSec + 6) < 1e-6);
+  assert.ok(Math.abs(res.setupResults[2].cumAngleCorrSec + 9) < 1e-6);
+  assert.ok(Math.abs(res.setupResults[3].cumAngleCorrSec + 12) < 1e-6);
+
+  // Linear process checks: weights sum to 1, ΣvE = -fE, ΣvN = -fN, ΣAdjΔ = expectedΔ
+  const sumW = res.legResults.reduce((a, l) => a + l.weight, 0);
+  assert.ok(Math.abs(sumW - 1) < 1e-9);
+  assert.ok(Math.abs(res.sumCorrE + res.misclosureE) < 1e-9);
+  assert.ok(Math.abs(res.sumCorrN + res.misclosureN) < 1e-9);
+  assert.ok(Math.abs(res.sumAdjDE - res.expectedDE) < 1e-9);
+  assert.ok(Math.abs(res.sumAdjDN - res.expectedDN) < 1e-9);
+});
+

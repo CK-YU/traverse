@@ -1017,4 +1017,166 @@ tr:last-child td { border-bottom: none; }
 
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+/* ==================== v1.6 Angular & Linear Misclosure Calculation Process ==================== */
+.kpi-card.kpi-clickable {
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.kpi-card.kpi-clickable:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.kpi-jump-hint {
+  float: right;
+  font-size: 10px;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.bearing-sheet-table th {
+  text-decoration: underline;
+  font-style: italic;
+  text-align: center;
+}
+
+.bearing-sheet-table td {
+  text-align: center;
+}
+
+.bearing-sheet-table tr.bs-stn-start td {
+  border-top: 2px solid var(--border);
+  padding-top: 7px;
+}
+
+.bearing-sheet-table tr.bs-stn-start:first-child td {
+  border-top: none;
+}
+
+.bearing-sheet-table td.bs-stn-col {
+  font-weight: 800;
+  color: var(--amber);
+}
+
+.bearing-sheet-table td.bs-ro-fix {
+  color: var(--success);
+  font-weight: 700;
+}
+
+.adj-highlight {
+  background: rgba(245, 158, 11, 0.18) !important;
+  color: var(--amber);
+  font-weight: 800;
+  border-left: 1px solid rgba(245, 158, 11, 0.35);
+  border-right: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.adj-step-sub {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.corr-highlight {
+  background: rgba(56, 189, 248, 0.14) !important;
+  color: var(--accent);
+  font-weight: 800;
+}
+
+.sum-total-row td {
+  background: rgba(245, 158, 11, 0.14) !important;
+  border-top: 2px solid var(--amber) !important;
+  font-weight: 800;
+  color: var(--text);
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+
+.sum-total-row td.sum-accent {
+  background: rgba(245, 158, 11, 0.28) !important;
+  color: var(--amber);
+  font-size: 12.5px;
+}
+
+.calc-formula-bar {
+  margin-top: 9px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  font-size: 11.5px;
+}
+
+.formula-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+}
+
+.formula-chip .f-lbl {
+  color: var(--text-muted);
+  font-family: inherit;
+  font-weight: 700;
+}
+
+.formula-chip .f-val-hi {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.22);
+  color: var(--amber);
+  font-weight: 800;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.formula-chip .f-val-ok {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(52, 211, 153, 0.16);
+  color: var(--success);
+  font-weight: 800;
+  border: 1px solid rgba(52, 211, 153, 0.42);
+}
+
+.bowditch-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 5px;
+  border-bottom: 1px dashed var(--border);
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.bowditch-report-pre {
+  margin: 9px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text);
+  overflow-x: auto;
+}
+
+.bowditch-report-pre .rep-hi {
+  color: var(--amber);
+  font-weight: 800;
+}
+
+.bowditch-report-pre .rep-ok {
+  color: var(--success);
+  font-weight: 700;
+}
+
 .hidden { display: none !important; }

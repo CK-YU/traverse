@@ -396,6 +396,8 @@
       setSpreadSec: st.setSpreadSec,
       maxHdSpreadMm: st.maxHdSpreadMm,
       angleDeg: st.meanAngleDeg,
+      bsMeanHzDeg: st.bsMeanHzDeg,
+      fsMeanHzDeg: st.fsMeanHzDeg,
       legDist: st.legDist,
       recipDiffMm: st.recipDiffMm,
       distSource: st.distSource,
@@ -925,6 +927,8 @@
       setSpreadSec: st.setSpreadSec,
       maxHdSpreadMm: st.maxHdSpreadMm,
       angleDeg: st.meanAngleDeg,
+      bsMeanHzDeg: st.bsMeanHzDeg,
+      fsMeanHzDeg: st.fsMeanHzDeg,
       legDist: st.legDist,
       recipDiffMm: st.recipDiffMm,
       distSource: st.distSource,
@@ -1052,6 +1056,8 @@
         bs: r.bs,
         fs: r.fs,
         angleDeg: r.angleDeg,
+        bsHzDeg: Number.isFinite(r.bsMeanHzDeg) ? r.bsMeanHzDeg : null,
+        fsHzDeg: Number.isFinite(r.fsMeanHzDeg) ? r.fsMeanHzDeg : null,
         distToFs: r.isClosingOrientation ? null : r.legDist,
         isClosingOrientation: r.isClosingOrientation
       }))
@@ -1272,9 +1278,322 @@
     tbody.innerHTML = html.join('');
   }
 
-  function renderResults(res) {
+  function resolveDisplayPoint(name) {
+    if (!name) return '';
+    if (fixedPoints.length) {
+      const m = E.matchFixedPointName(name, fixedPoints, fpAliases);
+      if (m && m.fp) return m.fp.name;
+    }
+    return name;
+  }
+
+  function formatSignedPackedDms(deg) {
+    if (!Number.isFinite(deg)) return '—';
+    const raw = B.formatPackedDMS(deg, 0, false);
+    if (raw === '0.0000' || raw.startsWith('-')) return raw;
+    return `+${raw}`;
+  }
+
+  function renderAngularMisclosureSheet(res) {
+    const tbody = $('angularCalcBody');
+    const summaryEl = $('angularDrawerSummary');
+    const formulaBox = $('angularFormulaBox');
+    if (!tbody) return;
+
+    if (!res || !res.valid || !Array.isArray(res.setupResults) || !res.setupResults.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:14px;">请先执行平差计算</td></tr>';
+      if (summaryEl) summaryEl.textContent = '—';
+      if (formulaBox) formulaBox.innerHTML = '';
+      return;
+    }
+
+    const n = res.angleCount;
+    const hasClosure = res.hasAngularClosure;
+    const fBeta = res.angularMisclosureSec;
+    const stepCorr = res.angleCorrPerStnSec;
+    const totalCorr = res.totalAngleCorrSec;
+
+    if (summaryEl) {
+      if (hasClosure) {
+        const fSign = fBeta >= 0 ? '+' : '';
+        const cSign = stepCorr >= 0 ? '+' : '';
+        const tSign = totalCorr >= 0 ? '+' : '';
+        summaryEl.textContent = `fβ = ${fSign}${fBeta.toFixed(1)}″ · 共 ${n} 站 · 每站 ${cSign}${stepCorr.toFixed(1)}″ · ΣAdj = ${tSign}${totalCorr.toFixed(1)}″`;
+      } else {
+        summaryEl.textContent = `共 ${n} 站 · 无闭合定向边（未进行角度闭合平差）`;
+      }
+    }
+
+    const html = [];
+    res.setupResults.forEach((s, idx) => {
+      const fromDisp = resolveDisplayPoint(s.station);
+      const bsDisp = resolveDisplayPoint(s.bs);
+      const fsDisp = resolveDisplayPoint(s.fs);
+
+      const bsReadTxt = B.formatPackedDMS(s.bsHzDeg, 0, true);
+      const bsReadTip = B.formatDMS(s.bsHzDeg, 1, true);
+      const fsReadTxt = B.formatPackedDMS(s.fsHzDeg, 0, true);
+      const fsReadTip = B.formatDMS(s.fsHzDeg, 1, true);
+      const ornTxt = formatSignedPackedDms(s.ornCorrDeg);
+      const ornTip = `${s.ornCorrDeg >= 0 ? '+' : ''}${B.formatDMS(s.ornCorrDeg, 1, false)}`;
+      const backBrgTxt = B.formatPackedDMS(s.backOrientedBrgDeg, 0, true);
+      const backBrgTip = B.formatDMS(s.backOrientedBrgDeg, 1, true);
+      const unadjOutTxt = B.formatPackedDMS(s.unadjBearingDeg, 0, true);
+      const unadjOutTip = B.formatDMS(s.unadjBearingDeg, 1, true);
+      const adjOutTxt = B.formatPackedDMS(s.adjBearingDeg, 0, true);
+      const adjOutTip = B.formatDMS(s.adjBearingDeg, 1, true);
+
+      const isFirst = idx === 0;
+      const isLastClosing = idx === res.setupResults.length - 1 && hasClosure;
+
+      // Row 1 of station: Backsight row (matches Fig 1: Station name on first row only)
+      html.push(`
+        <tr class="bs-stn-start">
+          <td class="mono bs-stn-col">${esc(fromDisp)}</td>
+          <td class="mono">${esc(bsDisp)}</td>
+          <td class="mono" title="${esc(bsReadTip)}">${esc(bsReadTxt)}</td>
+          <td class="mono" title="${esc(ornTip)}">${esc(ornTxt)}</td>
+          <td class="mono" title="${isFirst ? '' : esc(backBrgTip)}">${isFirst ? '' : esc(backBrgTxt)}</td>
+          <td class="mono"></td>
+          <td class="mono ${isFirst ? 'bs-ro-fix' : ''}" title="${isFirst ? '已知起算方位角 ' + esc(backBrgTip) : ''}">${isFirst ? esc(backBrgTxt) : ''}</td>
+        </tr>
+      `);
+
+      // Row 2 of station: Foresight row with highlighted cumulative Adj & per-station equal share
+      const cumSign = s.cumAngleCorrSec >= 0 ? '+' : '';
+      const stepSign = s.angleCorrSec >= 0 ? '+' : '';
+      const adjCellContent = hasClosure
+        ? `${cumSign}${s.cumAngleCorrSec.toFixed(1)}″<span class="adj-step-sub">(${stepSign}${s.angleCorrSec.toFixed(1)}″)</span>`
+        : '0.0″';
+      const adjTip = hasClosure
+        ? `第 ${idx + 1}/${n} 站：单站分权 ${stepSign}${s.angleCorrSec.toFixed(2)}″ · 累计改正 ${cumSign}${s.cumAngleCorrSec.toFixed(2)}″`
+        : '无闭合定向边';
+
+      html.push(`
+        <tr>
+          <td class="mono"></td>
+          <td class="mono">${esc(fsDisp)}</td>
+          <td class="mono" title="${esc(fsReadTip)}">${esc(fsReadTxt)}</td>
+          <td class="mono" title="${esc(ornTip)}">${esc(ornTxt)}</td>
+          <td class="mono" title="${esc(unadjOutTip)}">${esc(unadjOutTxt)}</td>
+          <td class="mono adj-highlight" title="${esc(adjTip)}">${adjCellContent}</td>
+          <td class="mono ${isLastClosing ? 'bs-ro-fix' : ''}" title="${isLastClosing ? '平差后闭合至已知方位角 ' + esc(adjOutTip) : esc(adjOutTip)}">${esc(adjOutTxt)}</td>
+        </tr>
+      `);
+    });
+
+    // Bottom highlighted Sum / Closure row
+    if (hasClosure) {
+      const tSign = totalCorr >= 0 ? '+' : '';
+      const compTxt = B.formatPackedDMS(res.computedClosingBearing, 0, true);
+      const targTxt = B.formatPackedDMS(res.targetClosingBearing, 0, true);
+      html.push(`
+        <tr class="sum-total-row">
+          <td colspan="4" style="text-align:left;">Σ Total（共 ${n} 站等权平差汇总 · 推算闭合 vs 已知闭合）</td>
+          <td class="mono" title="推算闭合方位角 ${B.formatDMS(res.computedClosingBearing, 1)}">${esc(compTxt)}</td>
+          <td class="mono sum-accent" title="总分权改正 ΣAdj = -fβ">${tSign}${totalCorr.toFixed(1)}″</td>
+          <td class="mono bs-ro-fix" title="已知闭合方位角 ${B.formatDMS(res.targetClosingBearing, 1)}">${esc(targTxt)}</td>
+        </tr>
+      `);
+    } else {
+      html.push(`
+        <tr class="sum-total-row">
+          <td colspan="5" style="text-align:left;">Σ Total（共 ${n} 站 · 未设置闭合已知方位角）</td>
+          <td class="mono sum-accent">0.0″</td>
+          <td class="mono">—</td>
+        </tr>
+      `);
+    }
+
+    tbody.innerHTML = html.join('');
+
+    // Formula breakdown bar
+    if (formulaBox) {
+      if (hasClosure) {
+        const fSign = fBeta >= 0 ? '+' : '';
+        const stepSign = stepCorr >= 0 ? '+' : '';
+        const tSign = totalCorr >= 0 ? '+' : '';
+        formulaBox.innerHTML = `
+          <div class="calc-formula-bar">
+            <div class="formula-chip">
+              <span class="f-lbl">闭合差公式：</span>
+              <span>fβ = ${B.formatDMS(res.computedClosingBearing, 1)} − ${B.formatDMS(res.targetClosingBearing, 1)} =</span>
+              <span class="f-val-hi">${fSign}${fBeta.toFixed(1)}″</span>
+            </div>
+            <div class="formula-chip">
+              <span class="f-lbl">单站等权分摊：</span>
+              <span>vβ = −fβ / ${n} =</span>
+              <span class="f-val-hi">${stepSign}${stepCorr.toFixed(2)}″ / 站</span>
+            </div>
+            <div class="formula-chip">
+              <span class="f-lbl">总分权改正校验：</span>
+              <span>Σvβ = ${n} × (${stepSign}${stepCorr.toFixed(2)}″) =</span>
+              <span class="f-val-ok">${tSign}${totalCorr.toFixed(1)}″</span>
+            </div>
+            <div class="formula-chip">
+              <span class="f-lbl">ESPG 限差：</span>
+              <span>P: ±${res.espg.primary.angleTolSec.toFixed(1)}″ · S: ±${res.espg.secondary.angleTolSec.toFixed(1)}″</span>
+            </div>
+          </div>
+        `;
+      } else {
+        formulaBox.innerHTML = `
+          <div class="calc-formula-bar">
+            <div class="formula-chip">
+              <span class="f-lbl">提示：</span>
+              <span>当前导线未设置闭合已知方位角，仅进行了顺推方位角计算（无角度闭合差 fβ 分配）。</span>
+            </div>
+          </div>
+        `;
+      }
+    }
+  }
+
+  function buildLinearPlainTextReport(res) {
+    if (!res || !res.valid) return '';
     const dec = coordDec();
-    const bowSum = $('bowditchDrawerSummary');
+    const ds = getFinalAdjustedDataset(res);
+    const padL = (s, w) => String(s).padStart(w, ' ');
+    const padR = (s, w) => String(s).padEnd(w, ' ');
+    const line = '-'.repeat(72);
+    const out = [
+      "TRAVERSE BY BOWDITCH'S RULE",
+      line,
+      `${padR('STATION', 12)} ${padL('BEARING', 10)} ${padL('DISTANCE', 10)} ${padL('EASTING', 12)} ${padL('NORTHING', 12)}  MARK`,
+      line
+    ];
+    for (let i = 0; i < ds.stations.length; i++) {
+      const st = ds.stations[i];
+      out.push(
+        `${padR(st.name, 12)} ${padL('', 10)} ${padL('', 10)} ${padL(st.e.toFixed(dec), 12)} ${padL(st.n.toFixed(dec), 12)}  ${st.mark}`
+      );
+      if (i < res.legResults.length) {
+        const leg = res.legResults[i];
+        const brg = B.formatPackedDMS(leg.adjBearingDeg, 0, true);
+        const vEmm = leg.corrE * 1000;
+        const vNmm = leg.corrN * 1000;
+        const corrNote = `vE:${vEmm >= 0 ? '+' : ''}${vEmm.toFixed(1)}mm vN:${vNmm >= 0 ? '+' : ''}${vNmm.toFixed(1)}mm`;
+        out.push(
+          `${padR('', 12)} ${padL(brg, 10)} ${padL(leg.distance.toFixed(3), 10)}  ${corrNote}`
+        );
+      }
+    }
+    const fEStr = `${res.misclosureE >= 0 ? '+' : ''}${res.misclosureE.toFixed(dec)}`;
+    const fNStr = `${res.misclosureN >= 0 ? '+' : ''}${res.misclosureN.toFixed(dec)}`;
+    out.push(`${padL('Misclosure :', 34)} ${padL(fEStr, 12)} ${padL(fNStr, 12)}`);
+    out.push('');
+    const fsM = res.linearMisclosure.toFixed(3);
+    const allowP = (res.espg.primary.linearTolMm / 1000).toFixed(3);
+    const allowS = (res.espg.secondary.linearTolMm / 1000).toFixed(3);
+    const accStr = Number.isFinite(res.precisionDenom) ? `1 in ${Math.round(res.precisionDenom)}` : '1 in Inf';
+    out.push(`Linear Misclosure : ${padL(fsM, 8)}   (Allowable: Primary=${allowP} / Secondary=${allowS})`);
+    out.push(`Total Distance    : ${padL(res.totalDistance.toFixed(3), 8)}`);
+    out.push(`Accuracy          : ${accStr}`);
+    return out.join('\n');
+  }
+
+  function renderLinearMisclosureSheet(res) {
+    const tbody = $('resultTableBody');
+    const summaryEl = $('linearDrawerSummary');
+    const formulaBox = $('linearFormulaBox');
+    if (!tbody) return;
+
+    const dec = coordDec();
+    if (!res || !res.valid || !Array.isArray(res.legResults) || !res.legResults.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:14px;">请完善测站与控制点参数后计算</td></tr>';
+      if (summaryEl) summaryEl.textContent = '—';
+      if (formulaBox) formulaBox.innerHTML = '';
+      return;
+    }
+
+    const ds = getFinalAdjustedDataset(res);
+    const fEmm = res.misclosureE * 1000;
+    const fNmm = res.misclosureN * 1000;
+    const sumVeMm = res.sumCorrE * 1000;
+    const sumVnMm = res.sumCorrN * 1000;
+    const fsM = res.linearMisclosure;
+    const fsMm = res.linearMisclosureMm;
+    const accText = Number.isFinite(res.precisionDenom) ? `1 in ${Math.round(res.precisionDenom)}` : '1 in ∞';
+    const allowPm = (res.espg.primary.linearTolMm / 1000).toFixed(3);
+    const allowSm = (res.espg.secondary.linearTolMm / 1000).toFixed(3);
+
+    if (summaryEl) {
+      summaryEl.textContent =
+        `Linear Misclosure=${fsM.toFixed(3)}m (${accText}) · fE=${fEmm >= 0 ? '+' : ''}${fEmm.toFixed(1)}mm / fN=${fNmm >= 0 ? '+' : ''}${fNmm.toFixed(1)}mm`;
+    }
+
+    const rowsHtml = [];
+    for (let i = 0; i < ds.stations.length; i++) {
+      const st = ds.stations[i];
+      const rawPt = res.adjustedStations[i];
+      const rawTip = rawPt ? `平差前坐标 Raw E=${rawPt.rawE.toFixed(dec)}, Raw N=${rawPt.rawN.toFixed(dec)}` : '';
+      const markTag =
+        st.mark === 'OTSM'
+          ? '<span class="tag tag-green">OTSM</span>'
+          : '<span class="tag tag-blue">NTSM</span>';
+
+      rowsHtml.push(`
+        <tr class="stagger-stn" title="${esc(rawTip)}">
+          <td class="mono">${esc(st.name)}</td>
+          <td class="mono"></td>
+          <td class="mono"></td>
+          <td class="mono">${st.e.toFixed(dec)}</td>
+          <td class="mono">${st.n.toFixed(dec)}</td>
+          <td class="mono"></td>
+          <td class="mono">${markTag}</td>
+        </tr>
+      `);
+
+      if (i < res.legResults.length) {
+        const leg = res.legResults[i];
+        const wPct = (leg.weight * 100).toFixed(1);
+        const vEmm = leg.corrE * 1000;
+        const vNmm = leg.corrN * 1000;
+        const brgPacked = B.formatPackedDMS(leg.adjBearingDeg, 0, true);
+        const brgDms = B.formatDMS(leg.adjBearingDeg, 1, true);
+        const legTip =
+          `Raw ΔE=${leg.rawDE >= 0 ? '+' : ''}${leg.rawDE.toFixed(4)}m, Raw ΔN=${leg.rawDN >= 0 ? '+' : ''}${leg.rawDN.toFixed(4)}m · ` +
+          `权重 ${leg.distance.toFixed(3)}/${res.totalDistance.toFixed(3)} (${wPct}%) · ` +
+          `Adj ΔE=${leg.adjDE >= 0 ? '+' : ''}${leg.adjDE.toFixed(4)}m, Adj ΔN=${leg.adjDN >= 0 ? '+' : ''}${leg.adjDN.toFixed(4)}m`;
+
+        rowsHtml.push(`
+          <tr class="stagger-leg" title="${esc(legTip)}">
+            <td class="mono"></td>
+            <td class="mono" title="${esc(brgDms)}">${esc(brgPacked)}</td>
+            <td class="mono">${leg.distance.toFixed(3)}<span class="adj-step-sub">(${wPct}%)</span></td>
+            <td class="mono"></td>
+            <td class="mono"></td>
+            <td class="mono adj-highlight">vE ${vEmm >= 0 ? '+' : ''}${vEmm.toFixed(1)} / vN ${vNmm >= 0 ? '+' : ''}${vNmm.toFixed(1)}</td>
+            <td class="mono"></td>
+          </tr>
+        `);
+      }
+    }
+
+    // Bottom Highlighted Misclosure & Sum Row (matches reference image directly under closing station)
+    rowsHtml.push(`
+      <tr class="sum-total-row">
+        <td class="mono" colspan="2" style="text-align:right;">Misclosure :</td>
+        <td class="mono" title="导线总长 ΣD = ${res.totalDistance.toFixed(3)} m (100.0%)">${res.totalDistance.toFixed(3)}</td>
+        <td class="mono sum-accent" title="东向闭合差 fE = ΣΔE − ΔE已知 = ${fEmm >= 0 ? '+' : ''}${fEmm.toFixed(1)} mm">${res.misclosureE >= 0 ? '+' : ''}${res.misclosureE.toFixed(dec)}</td>
+        <td class="mono sum-accent" title="北向闭合差 fN = ΣΔN − ΔN已知 = ${fNmm >= 0 ? '+' : ''}${fNmm.toFixed(1)} mm">${res.misclosureN >= 0 ? '+' : ''}${res.misclosureN.toFixed(dec)}</td>
+        <td class="mono sum-accent" title="总分权改正校验 ΣvE = -fE, ΣvN = -fN">ΣvE ${sumVeMm >= 0 ? '+' : ''}${sumVeMm.toFixed(1)} / ΣvN ${sumVnMm >= 0 ? '+' : ''}${sumVnMm.toFixed(1)}</td>
+        <td class="mono">Σ Total</td>
+      </tr>
+    `);
+
+    tbody.innerHTML = rowsHtml.join('');
+
+    if (formulaBox) {
+      formulaBox.innerHTML = `
+        <pre class="bowditch-report-pre">Linear Misclosure : <span class="rep-hi">${fsM.toFixed(3)} m</span>  (${fsMm.toFixed(1)} mm)   (Allowable: Primary = ${allowPm} m / Secondary = ${allowSm} m)
+Total Distance    : <span class="rep-ok">${res.totalDistance.toFixed(3)} m</span>   (${res.legResults.length} legs · ΣWeight = 100.0%)
+Accuracy          : <span class="rep-hi">${esc(accText)}</span>   ·   ΣvE = ${sumVeMm >= 0 ? '+' : ''}${sumVeMm.toFixed(1)} mm , ΣvN = ${sumVnMm >= 0 ? '+' : ''}${sumVnMm.toFixed(1)} mm</pre>
+      `;
+    }
+  }
+
+  function renderResults(res) {
     if (!res) {
       ['kpi-ang', 'kpi-en', 'kpi-fs', 'kpi-ratio', 'kpi-len'].forEach((id) => {
         $(id).textContent = '—';
@@ -1282,9 +1601,9 @@
       });
       $('espgComplianceBox').innerHTML = '';
       if ($('espgDrawerSummary')) $('espgDrawerSummary').textContent = '等待计算';
-      if (bowSum) bowSum.textContent = '—';
       renderFinalAdjustedSheet(null);
-      $('resultTableBody').innerHTML = '<tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:14px;">请完善测站与控制点参数后计算</td></tr>';
+      renderAngularMisclosureSheet(null);
+      renderLinearMisclosureSheet(null);
       D.drawTraverse($('traverseCanvas'), null);
       updateWorkspaceStatusBar();
       return;
@@ -1336,40 +1655,10 @@
         ? '✓ 符合 ESPG Secondary（未达 Primary）'
         : '✕ 存在超出 ESPG Secondary 项';
 
-    if (bowSum) {
-      bowSum.textContent = `共 ${res.legResults.length} 条导线边 · 总长 ${res.totalDistance.toFixed(3)} m`;
-    }
-
     renderEspgCompliancePanel();
     renderFinalAdjustedSheet(res);
-
-    // Adjustment Detail Table
-    const rowsHtml = [
-      `<tr style="background:var(--surface-alt);">
-        <td class="mono"><b>${esc(res.adjustedStations[0].name)}</b> <span class="tag tag-amber">起算</span></td>
-        <td class="mono" colspan="6" style="color:var(--text-muted);">起始后视方位角：${B.formatDMS(res.startBsBearingDeg, 1)}</td>
-        <td class="mono"><b>${res.startPoint.e.toFixed(dec)}</b></td>
-        <td class="mono"><b>${res.startPoint.n.toFixed(dec)}</b></td>
-      </tr>`
-    ];
-
-    for (const leg of res.legResults) {
-      rowsHtml.push(`
-        <tr>
-          <td class="mono"><b>${esc(leg.from)} → ${esc(leg.to)}</b></td>
-          <td class="mono">${B.formatDMS(leg.adjBearingDeg, 1)}</td>
-          <td class="mono">${leg.distance.toFixed(3)}</td>
-          <td class="mono">${leg.rawDE >= 0 ? '+' : ''}${leg.rawDE.toFixed(dec)}</td>
-          <td class="mono">${leg.rawDN >= 0 ? '+' : ''}${leg.rawDN.toFixed(dec)}</td>
-          <td class="mono" style="color:var(--accent);">${leg.corrE >= 0 ? '+' : ''}${(leg.corrE * 1000).toFixed(1)}</td>
-          <td class="mono" style="color:var(--accent);">${leg.corrN >= 0 ? '+' : ''}${(leg.corrN * 1000).toFixed(1)}</td>
-          <td class="mono"><b>${leg.adjToE.toFixed(dec)}</b></td>
-          <td class="mono"><b>${leg.adjToN.toFixed(dec)}</b></td>
-        </tr>
-      `);
-    }
-
-    $('resultTableBody').innerHTML = rowsHtml.join('');
+    renderAngularMisclosureSheet(res);
+    renderLinearMisclosureSheet(res);
     D.drawTraverse($('traverseCanvas'), res);
     updateWorkspaceStatusBar();
   }
@@ -1637,6 +1926,17 @@
     // Tab clicks
     document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // Clickable KPI cards -> open and scroll to Angular / Linear / ESPG calculation drawers
+    document.querySelectorAll('.kpi-clickable[data-jump-drawer]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const targetId = card.dataset.jumpDrawer;
+        const drawer = $(targetId);
+        if (!drawer) return;
+        drawer.open = true;
+        drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
     });
 
     // Mapping drawer open/close
@@ -1931,6 +2231,22 @@
       if (lastResult) renderResults(lastResult);
     });
     $('exportQuickBtn').addEventListener('click', exportCustomCoords);
+    $('copyLinearReportBtn').addEventListener('click', async () => {
+      if (!lastResult) return showToast('请先执行平差计算');
+      const txt = buildLinearPlainTextReport(lastResult);
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast('已复制 TRAVERSE BY BOWDITCH\'S RULE 文本报告');
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('已复制 TRAVERSE BY BOWDITCH\'S RULE 文本报告');
+      }
+    });
     $('exportFinalSheetBtn').addEventListener('click', exportFinalSheetCSV);
     $('exportCustomCoordsBtn').addEventListener('click', exportCustomCoords);
     $('exportReportCsvBtn').addEventListener('click', exportBowditchCSV);
