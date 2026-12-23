@@ -73,6 +73,20 @@
     return r;
   }
 
+  function meanAnglesDeg(angles) {
+    const valid = angles.filter((a) => Number.isFinite(a));
+    if (!valid.length) return NaN;
+    let sumSin = 0;
+    let sumCos = 0;
+    for (const deg of valid) {
+      const rad = deg * DEG2RAD;
+      sumSin += Math.sin(rad);
+      sumCos += Math.cos(rad);
+    }
+    if (Math.hypot(sumSin, sumCos) < 1e-12) return NaN;
+    return normalizeDeg(Math.atan2(sumSin, sumCos) * RAD2DEG);
+  }
+
   function bearingBetween(a, b) {
     if (!a || !b || !Number.isFinite(a.e) || !Number.isFinite(a.n) || !Number.isFinite(b.e) || !Number.isFinite(b.n)) {
       return NaN;
@@ -448,8 +462,12 @@
           flCount: red.flCount,
           frCount: red.frCount,
           skippedCheckCount: red.skippedCheckCount,
+          hasCircleShift: Boolean(red.hasCircleShift),
           pairs: red.pairs,
+          rawObsHzDeg: red.meanHzDeg,
           obsHzDeg: red.meanHzDeg,
+          isOrientedByRo: false,
+          isRoBase: false,
           max2CSec: red.max2CSec,
           calcBrgDeg,
           brgDiffSec,
@@ -475,15 +493,62 @@
         };
       });
 
-      // Included angle checks for every pair of matched Fixed Point targets
+      const rankedRays = [...rayChecks].sort((a, b) => {
+        const errA = a.distDiffMm !== null ? Math.abs(a.distDiffMm) : 999;
+        const errB = b.distDiffMm !== null ? Math.abs(b.distDiffMm) : 999;
+        if (Math.abs(errA - errB) > 1.0) return errA - errB;
+        return (b.calcHd || 0) - (a.calcHd || 0);
+      });
+      const recommendedRo = rankedRays[0] || null;
+
+      // Helper: compute clockwise horizontal angle from rayA to rayB per paired set (immune to circle zero shifts)
+      const meanPerSetAngle = (rayA, rayB) => {
+        const setCount = Math.min(rayA.pairs.length, rayB.pairs.length);
+        const setAngles = [];
+        for (let k = 0; k < setCount; k++) {
+          const pA = rayA.pairs[k];
+          const pB = rayB.pairs[k];
+          if (Number.isFinite(pA.meanHz) && Number.isFinite(pB.meanHz)) {
+            setAngles.push(normalizeDeg(pB.meanHz - pA.meanHz));
+          }
+        }
+        if (setAngles.length > 0) return meanAnglesDeg(setAngles);
+        if (Number.isFinite(rayA.rawObsHzDeg) && Number.isFinite(rayB.rawObsHzDeg)) {
+          return normalizeDeg(rayB.rawObsHzDeg - rayA.rawObsHzDeg);
+        }
+        return NaN;
+      };
+
+      // Detect whether this setup used True Bearing or arbitrary-zero / circle-shifted multi-set readings
+      const hasCircleShift = rayChecks.some((r) => r.hasCircleShift);
+      const isTrueBearingSetup =
+        !hasCircleShift && rayChecks.some((r) => r.brgDiffSec !== null && Math.abs(r.brgDiffSec) <= 300);
+
+      if (!isTrueBearingSetup && recommendedRo && Number.isFinite(recommendedRo.calcBrgDeg)) {
+        for (const r of rayChecks) {
+          const isBase = r === recommendedRo;
+          const relDeg = isBase ? 0 : meanPerSetAngle(recommendedRo, r);
+          const orientedBrg = Number.isFinite(relDeg) ? normalizeDeg(recommendedRo.calcBrgDeg + relDeg) : NaN;
+          const newDiffSec =
+            Number.isFinite(orientedBrg) && Number.isFinite(r.calcBrgDeg)
+              ? wrapSigned180(orientedBrg - r.calcBrgDeg) * 3600
+              : null;
+          r.obsHzDeg = orientedBrg;
+          r.brgDiffSec = newDiffSec;
+          r.primaryBrgPass = newDiffSec !== null ? Math.abs(newDiffSec) <= r.primBrgTolSec + 1e-6 : null;
+          r.secondaryBrgPass = newDiffSec !== null ? Math.abs(newDiffSec) <= r.secBrgTolSec + 1e-6 : null;
+          r.isOrientedByRo = true;
+          r.isRoBase = isBase;
+        }
+      }
+
+      // Included angle checks for every pair of matched Fixed Point targets (per-set mean immune to circle shifts)
       const angleChecks = [];
       for (let i = 0; i < rayChecks.length; i++) {
         for (let j = i + 1; j < rayChecks.length; j++) {
           const r1 = rayChecks[i];
           const r2 = rayChecks[j];
           const calcAngleDeg = normalizeDeg(r2.calcBrgDeg - r1.calcBrgDeg);
-          const obsAngleDeg = normalizeDeg(r2.obsHzDeg - r1.obsHzDeg);
-          const angleDiffSec = wrapSigned180(obsAngleDeg - calcAngleDeg) * 3600;
 
           const setCount = Math.min(r1.pairs.length, r2.pairs.length);
           const setChecks = [];
@@ -499,6 +564,12 @@
               });
             }
           }
+          const obsAngleDeg =
+            setChecks.length > 0
+              ? meanAnglesDeg(setChecks.map((s) => s.angleDeg))
+              : normalizeDeg(r2.obsHzDeg - r1.obsHzDeg);
+          const angleDiffSec = wrapSigned180(obsAngleDeg - calcAngleDeg) * 3600;
+
           let setSpreadSec = null;
           if (setChecks.length >= 2) {
             const vals = setChecks.map((s) => s.diffSec);
@@ -543,14 +614,6 @@
         }
       }
 
-      const rankedRays = [...rayChecks].sort((a, b) => {
-        const errA = a.distDiffMm !== null ? Math.abs(a.distDiffMm) : 999;
-        const errB = b.distDiffMm !== null ? Math.abs(b.distDiffMm) : 999;
-        if (Math.abs(errA - errB) > 1.0) return errA - errB;
-        return (b.calcHd || 0) - (a.calcHd || 0);
-      });
-      const recommendedRo = rankedRays[0] || null;
-
       const primaryAngleAllPass = angleChecks.every((a) => a.primaryAnglePass);
       const secondaryAngleAllPass = angleChecks.every((a) => a.secondaryAnglePass);
       const primaryDistAllPass = rayChecks.every((r) => r.primaryDistPass);
@@ -568,6 +631,9 @@
         stnFp: stnMatch.fp,
         stnMatchType: stnMatch.matchType,
         hi: blk.hi,
+        isTrueBearingSetup,
+        hasCircleShift,
+        roBaseFpName: recommendedRo ? recommendedRo.fpName : null,
         rayChecks,
         angleChecks,
         recommendedRo: recommendedRo

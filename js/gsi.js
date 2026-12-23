@@ -606,13 +606,45 @@
       }
     }
 
+    // Merge consecutive station blocks belonging to the same physical station
+    // (e.g. Main Traverse: 1 manual setup establishing names/HI/HR followed by 3 robotic ATR sets without moving the instrument).
+    // Orientation checks and faces were already resolved per raw block above.
+    const mergedBlocks = [];
+    let mergedStationBlockCount = 0;
+    for (const blk of nonEmptyBlocks) {
+      const prev = mergedBlocks.length ? mergedBlocks[mergedBlocks.length - 1] : null;
+      if (prev && samePointAlias(prev.station, blk.station)) {
+        const prevTargets = [];
+        for (const o of prev.observations) {
+          if (o.target && !prevTargets.includes(o.target)) prevTargets.push(o.target);
+        }
+        for (const o of blk.observations) {
+          const canonical = prevTargets.find((t) => samePointAlias(t, o.target));
+          if (canonical) {
+            o.target = canonical;
+          } else if (o.target) {
+            prevTargets.push(o.target);
+          }
+          prev.observations.push(o);
+        }
+        if (!Number.isFinite(prev.hi) && Number.isFinite(blk.hi)) prev.hi = blk.hi;
+        if (!prev.stnCoord && blk.stnCoord) prev.stnCoord = blk.stnCoord;
+        prev.mergedSetupCount = (prev.mergedSetupCount || 1) + 1;
+        mergedStationBlockCount++;
+      } else {
+        blk.mergedSetupCount = 1;
+        mergedBlocks.push(blk);
+      }
+    }
+
     return {
       valid: true,
       format: gsi16Count >= gsi8Count ? 'GSI-16' : 'GSI-8',
       meta,
       orientationCheckCount,
+      mergedStationBlockCount,
       totalLines: records.length,
-      stationBlocks: nonEmptyBlocks,
+      stationBlocks: mergedBlocks,
       knownCoords: Array.from(knownCoordsMap.values())
     };
   }
@@ -707,7 +739,9 @@
 
     const pairs = pairTargetRounds(allObs, options);
     const hzVals = pairs.map((p) => p.meanHz).filter((v) => Number.isFinite(v));
-    const meanHzDeg = meanAnglesDeg(hzVals);
+    const hasCircleShift =
+      hzVals.length >= 2 && hzVals.slice(1).some((v) => Math.abs(wrapSigned180(v - hzVals[0])) > 1.0);
+    const meanHzDeg = hasCircleShift ? hzVals[0] : meanAnglesDeg(hzVals);
 
     // Use observations belonging to the active paired sets when FL+FR pairs exist
     const usedObs = pairs.length
@@ -737,6 +771,7 @@
       flCount: usedObs.filter((o) => o.face !== 'FR').length,
       frCount: usedObs.filter((o) => o.face === 'FR').length,
       skippedCheckCount,
+      hasCircleShift,
       pairs,
       meanHzDeg,
       meanHd,
@@ -822,6 +857,14 @@
       setSpreadSec = Math.max(...diffs) - Math.min(...diffs);
     }
 
+    const hasCircleShift = Boolean(bsReduced.hasCircleShift || fsReduced.hasCircleShift);
+    let bsMeanHzDeg = bsReduced.meanHzDeg;
+    let fsMeanHzDeg = fsReduced.meanHzDeg;
+    if (hasCircleShift && bsPairs.length && Number.isFinite(bsPairs[0].meanHz) && Number.isFinite(meanAngleDeg)) {
+      bsMeanHzDeg = bsPairs[0].meanHz;
+      fsMeanHzDeg = normalizeDeg(bsMeanHzDeg + meanAngleDeg);
+    }
+
     const meanDistBS = bsReduced.meanHd;
     const meanDistFS = fsReduced.meanHd;
     const maxHdSpreadMm = Math.max(bsReduced.hdSpreadMm || 0, fsReduced.hdSpreadMm || 0);
@@ -843,6 +886,8 @@
       blockId: block.id,
       station: block.station,
       hi: block.hi,
+      mergedSetupCount: block.mergedSetupCount || 1,
+      hasCircleShift,
       targets: targetNames,
       bs,
       fs,
@@ -852,8 +897,8 @@
       flFrSetCount: flFrCount,
       sets,
       meanAngleDeg,
-      bsMeanHzDeg: bsReduced.meanHzDeg,
-      fsMeanHzDeg: fsReduced.meanHzDeg,
+      bsMeanHzDeg,
+      fsMeanHzDeg,
       meanDistBS,
       meanDistFS,
       bsHdSpreadMm: bsReduced.hdSpreadMm,

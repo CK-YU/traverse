@@ -211,3 +211,74 @@ test('Smart orientation-check filter handles full/short alias (C7N35/N35, C7N19/
   assert.ok(Math.abs(redStray.meanHzDeg - expectedHz) < 1e-7);
 });
 
+test('Main Traverse: merges adjacent same-station blocks (1 manual + 3 robotic sets = 8 FL+FR rounds) with arbitrary zero / 0-90-180-270 circle shifts', () => {
+  // Helper to format DMS 0.1" GSI-8 word for unit code 4
+  const dmsWord = (deg) => {
+    let dNorm = ((deg % 360) + 360) % 360;
+    const totalTenths = Math.round(dNorm * 36000);
+    const d = Math.floor(totalTenths / 36000);
+    const m = Math.floor((totalTenths % 36000) / 600);
+    const s = Math.floor((totalTenths % 600) / 10);
+    const t = totalTenths % 10;
+    return `${String(d).padStart(3, '0')}${String(m).padStart(2, '0')}${String(s).padStart(2, '0')}${t}`;
+  };
+
+  let lineNo = 1;
+  const makeObs = (target, hzDeg, isFr, hdMm) => {
+    const ln = String(lineNo++).padStart(4, '0');
+    const v = isFr ? '27000000' : '09000000';
+    return `11${ln}+0000${String(lineNo).padStart(4, '0')} 21.104+${dmsWord(hzDeg)} 22.104+${v} 31..00+${String(hdMm).padStart(8, '0')} 87...0+00001500 71....+${target.padStart(8, '0')} `;
+  };
+
+  // True clockwise angle BS(RO1) -> FS(T1) = 123°45'20.0"
+  const trueAngle = 123 + 45 / 60 + 20 / 3600;
+  // 4 sets (each 2FL+2FR = 8 FL+FR pairs total) shifted across all 4 quadrants: 0°, 90°, 180°, 270°
+  const zeros = [0, 90, 180, 270];
+  const lines = [
+    // Block 1: Manual setup (Set 1: 0° zero, defines station ST1 & target names/HI/HR)
+    '410001+00000001 42....+00000ST1 43....+00001550 44....+00001500 45....+00000RO1 '
+  ];
+  const appendSet2Fl2Fr = (zeroDeg, errSec) => {
+    const bs = zeroDeg;
+    const fs = zeroDeg + trueAngle + errSec / 3600;
+    // 2FL + 2FR to BS
+    lines.push(makeObs('RO1', bs, false, 80000));
+    lines.push(makeObs('RO1', bs, false, 80000));
+    lines.push(makeObs('RO1', bs + 180, true, 80000));
+    lines.push(makeObs('RO1', bs + 180, true, 80000));
+    // 2FL + 2FR to FS
+    lines.push(makeObs('T1', fs, false, 95000));
+    lines.push(makeObs('T1', fs, false, 95000));
+    lines.push(makeObs('T1', fs + 180, true, 95000));
+    lines.push(makeObs('T1', fs + 180, true, 95000));
+  };
+
+  // Set 1 (manual): 0° zero, +0.0" error
+  appendSet2Fl2Fr(zeros[0], 0);
+  // Block 2: Robotic ATR re-header at the SAME station ST1 (Sets 2..4 at 90°, 180°, 270°, errors +2", -2", 0")
+  lines.push('410020+00000001 42....+00000ST1 43....+00001550 44....+00001500 45....+00000RO1 ');
+  appendSet2Fl2Fr(zeros[1], 2);
+  appendSet2Fl2Fr(zeros[2], -2);
+  appendSet2Fl2Fr(zeros[3], 0);
+
+  const parsed = G.parseGsiText(lines.join('\n'));
+  assert.equal(parsed.valid, true);
+  // Adjacent same-station blocks MUST merge into 1 physical station
+  assert.equal(parsed.stationBlocks.length, 1);
+  assert.equal(parsed.mergedStationBlockCount, 1);
+
+  const built = G.buildTraverseFromGsi(parsed);
+  assert.equal(built.stations.length, 1);
+  const st = built.stations[0];
+  assert.equal(st.setCount, 8);
+  assert.equal(st.flFrSetCount, 8);
+  assert.equal(st.methodLabel, '8 测回 (FL+FR)');
+  assert.equal(st.hasCircleShift, true);
+  // Mean angle across 8 rounds must be exact 123°45'20.0" despite 0/90/180/270 circle shifts
+  assert.ok(Math.abs(st.meanAngleDeg - trueAngle) < 1e-6);
+  // Normalized representative BS/FS Hz must satisfy fs - bs = meanAngleDeg
+  const repDiff = ((st.fsMeanHzDeg - st.bsMeanHzDeg) % 360 + 360) % 360;
+  assert.ok(Math.abs(repDiff - trueAngle) < 1e-6);
+});
+
+

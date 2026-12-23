@@ -714,9 +714,14 @@
           : `<b>${esc(chk.fpStation)}</b> <span style="color:var(--text-muted);">(${esc(chk.gsiStation)})</span>`;
       for (const a of chk.angleChecks) {
         const sign = a.angleDiffSec >= 0 ? '+' : '';
-        const setTxt = a.setChecks.length
+        const fullSetTxt = a.setChecks.length
           ? a.setChecks.map((s) => `S${s.setNo}:${s.diffSec >= 0 ? '+' : ''}${s.diffSec.toFixed(1)}″`).join(' / ')
           : '—';
+        const setDisplayTxt =
+          a.setChecks.length > 4
+            ? `共 ${a.setChecks.length} 测回 · 较差 ${a.setSpreadSec !== null ? a.setSpreadSec.toFixed(1) : '0.0'}″`
+            : fullSetTxt;
+        const setTip = `max 2C: ${a.max2CSec.toFixed(1)}″${a.setChecks.length > 4 ? ' · ' + fullSetTxt : ''}`;
         const tolTitle = `Primary ±${a.primAngleTolSec}″ / Secondary ±${a.secAngleTolSec}″ · 横向≈${a.lateralDispMaxMm.toFixed(1)}mm`;
         angleRows.push(`
           <tr>
@@ -728,7 +733,7 @@
             <td class="mono" style="font-weight:800; color:${a.primaryAnglePass ? 'var(--success)' : a.secondaryAnglePass ? 'var(--amber)' : 'var(--danger)'};" title="${esc(tolTitle)}">
               ${sign}${a.angleDiffSec.toFixed(1)}″
             </td>
-            <td class="mono" style="font-size:11px; color:var(--text-muted);" title="max 2C: ${a.max2CSec.toFixed(1)}″">${esc(setTxt)}</td>
+            <td class="mono" style="font-size:11px; color:var(--text-muted);" title="${esc(setTip)}">${esc(setDisplayTxt)}</td>
             <td class="mono" title="${esc(tolTitle)}">
               ${passTag(a.primaryAnglePass, 'P', 'P')} ${passTag(a.secondaryAnglePass, 'S', 'S')}
             </td>
@@ -738,6 +743,7 @@
     }
 
     // Table 2: Bearing Discrepancy + Distance Check (compact: merged P/S badge column)
+    const anyRoOriented = originCheckRes.checks.some((c) => !c.isTrueBearingSetup);
     const rayRows = [];
     for (const chk of originCheckRes.checks) {
       for (const r of chk.rayChecks) {
@@ -747,15 +753,22 @@
         const hSign = r.heightDiffMm !== null && r.heightDiffMm >= 0 ? '+' : '';
         const relTxt = Number.isFinite(r.distRelDenom) ? `1:${Math.round(r.distRelDenom).toLocaleString()}` : '1:∞';
         const brgColor = r.primaryBrgPass ? 'var(--success)' : r.secondaryBrgPass ? 'var(--amber)' : 'var(--danger)';
-        const brgTip = `Primary ±${r.primBrgTolSec}″ / Secondary ±${r.secBrgTolSec}″`;
+        const brgTip = r.isRoBase
+          ? '非 True Bearing / 移度盘模式：以此推荐 RO 为定向基准归算其他固定点方位角'
+          : `Primary ±${r.primBrgTolSec}″ / Secondary ±${r.secBrgTolSec}″`;
         const distTip = `相对精度 ${relTxt} · Primary ±${r.primDistTolMm.toFixed(1)}mm / Secondary ±${r.secDistTolMm.toFixed(1)}mm`;
+        const brgDiffHtml = r.isRoBase
+          ? '<span class="tag tag-green">RO 基准</span>'
+          : r.brgDiffSec !== null
+            ? `${bSign}${r.brgDiffSec.toFixed(1)}″`
+            : '—';
         rayRows.push(`
           <tr>
             <td class="mono"><b>${esc(chk.fpStation)} → ${esc(r.fpName)}</b> ${isRec ? '<span class="tag tag-green">推荐 RO</span>' : ''}</td>
             <td class="mono">${B.formatDMS(r.calcBrgDeg, 1)}</td>
             <td class="mono"><b>${B.formatDMS(r.obsHzDeg, 1)}</b></td>
             <td class="mono" style="font-weight:800; color:${brgColor};" title="${esc(brgTip)}">
-              ${r.brgDiffSec !== null ? `${bSign}${r.brgDiffSec.toFixed(1)}″` : '—'}
+              ${brgDiffHtml}
             </td>
             <td class="mono">${r.calcHd.toFixed(4)}</td>
             <td class="mono">${Number.isFinite(r.obsHd) ? r.obsHd.toFixed(4) : '—'}</td>
@@ -774,6 +787,10 @@
         `);
       }
     }
+
+    const bearingSubtitle = anyRoOriented
+      ? '非 True Bearing / 移度盘模式（已按推荐 RO 逐测回归算方位角）'
+      : '方位角差 = Obs Hz − Calc Brg';
 
     outBox.innerHTML = `
       ${summaryHtml}
@@ -801,7 +818,7 @@
 
       <div class="sub-section-title">
         <span>2) 固定点方位角差与边长检核（Bearing &amp; Distance · ESPG §3.5.1）</span>
-        <span style="font-size:11px; color:var(--text-muted); font-weight:500;">方位角差 = Obs Hz − Calc Brg</span>
+        <span style="font-size:11px; color:var(--text-muted); font-weight:500;">${esc(bearingSubtitle)}</span>
       </div>
       <div class="table-wrap">
         <table>
@@ -896,10 +913,13 @@
     const dateBadge = parsed.meta && parsed.meta.date ? ` (${esc(parsed.meta.date)})` : '';
     const checkBadge =
       parsed.orientationCheckCount > 0 ? ` · 已自动过滤设站定向核对 <b>${parsed.orientationCheckCount}</b> 笔` : '';
+    const mergedBadge =
+      parsed.mergedStationBlockCount > 0 ? ` · 已自动合并同站多套 <b>${parsed.mergedStationBlockCount}</b> 组` : '';
+    const shiftBadge = built.stations.some((s) => s.hasCircleShift) ? ' · 已识别多套移度盘观测' : '';
 
     $('gsiSummaryBox').innerHTML = `
       <div class="notice ok">
-        已解析 <b>${esc(parsed.format)}</b>${instBadge}${dateBadge}（共 ${parsed.totalLines} 行 · <b>${built.stations.length}</b> 个测站 · 观测方式：<b>${esc(methods)}</b>${checkBadge}）
+        已解析 <b>${esc(parsed.format)}</b>${instBadge}${dateBadge}（共 ${parsed.totalLines} 行 · <b>${built.stations.length}</b> 个测站 · 观测方式：<b>${esc(methods)}</b>${checkBadge}${mergedBadge}${shiftBadge}）
       </div>
     `;
 

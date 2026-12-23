@@ -219,3 +219,62 @@ test('evaluateReciprocalChecks matches full/short station aliases (e.g. C7N19 <-
   assert.ok(Math.abs(recip.legs[0].hdDiffMm - 3.7) < 0.5);
 });
 
+test('Origin Check handles non-True-Bearing 4-set (8 FL+FR rounds) with 0/90/180/270 circle shifts accurately', () => {
+  // Known geometry:
+  // STN(0, 0), FP1(0, 100) -> Calc Brg = 0°, HD = 100m
+  // FP2(100, 0) -> Calc Brg = 90°, HD = 100m
+  // True included angle FP1 -> FP2 = 90°00'00.0"
+  const fps = E.parseFixedPointsText([
+    'P E N RL',
+    'STN 1000.000 2000.000 10.000',
+    'FP1 1000.000 2100.000 10.000',
+    'FP2 1100.000 2000.000 10.000'
+  ].join('\n'));
+
+  const dmsWord = (deg) => {
+    let dNorm = ((deg % 360) + 360) % 360;
+    const totalTenths = Math.round(dNorm * 36000);
+    const d = Math.floor(totalTenths / 36000);
+    const m = Math.floor((totalTenths % 36000) / 600);
+    const s = Math.floor((totalTenths % 600) / 10);
+    const t = totalTenths % 10;
+    return `${String(d).padStart(3, '0')}${String(m).padStart(2, '0')}${String(s).padStart(2, '0')}${t}`;
+  };
+
+  let ln = 1;
+  const obs = (t, hz, isFr) =>
+    `11${String(ln++).padStart(4, '0')}+0000${String(ln).padStart(4, '0')} 21.104+${dmsWord(hz)} 22.104+${isFr ? '27000000' : '09000000'} 31..00+00100000 87...0+00001500 71....+${t.padStart(8, '0')} `;
+
+  // Arbitrary zero starting at 37°, then shifted across 4 quadrants (+0°, +90°, +180°, +270°)
+  // Inject +2.0" included angle error on every round
+  const lines = ['410001+00000001 42....+00000STN 43....+00001500 44....+00001500 45....+00000FP1 '];
+  for (const offset of [37, 127, 217, 307]) {
+    const h1 = offset;
+    const h2 = offset + 90 + 2 / 3600;
+    lines.push(obs('FP1', h1, false), obs('FP1', h1, false), obs('FP1', h1 + 180, true), obs('FP1', h1 + 180, true));
+    lines.push(obs('FP2', h2, false), obs('FP2', h2, false), obs('FP2', h2 + 180, true), obs('FP2', h2 + 180, true));
+  }
+
+  const parsed = G.parseGsiText(lines.join('\n'));
+  const origin = E.evaluateOriginChecks(parsed, fps);
+  assert.equal(origin.valid, true);
+  assert.equal(origin.checks.length, 1);
+
+  const chk = origin.checks[0];
+  assert.equal(chk.isTrueBearingSetup, false);
+  assert.equal(chk.hasCircleShift, true);
+  assert.equal(chk.angleChecks[0].setChecks.length, 8);
+  // Included angle error must be exact +2.0" (passes Primary ±5") despite 4-quadrant circle shifts
+  assert.ok(Math.abs(chk.angleChecks[0].angleDiffSec - 2.0) < 0.05);
+  assert.equal(chk.primaryPass, true);
+  assert.equal(chk.secondaryPass, true);
+
+  // Bearing check auto-oriented onto RO: RO base diff = 0.0", other ray diff = ±2.0" (NOT -37°!)
+  const roRay = chk.rayChecks.find((r) => r.isRoBase);
+  const otherRay = chk.rayChecks.find((r) => !r.isRoBase);
+  assert.ok(roRay && Math.abs(roRay.brgDiffSec) < 0.05);
+  assert.ok(otherRay && Math.abs(Math.abs(otherRay.brgDiffSec) - 2.0) < 0.05);
+  assert.equal(otherRay.primaryBrgPass, true);
+});
+
+
